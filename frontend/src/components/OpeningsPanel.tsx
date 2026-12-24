@@ -126,6 +126,22 @@ export function OpeningsPanel({
 
       <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
 
+      {canRestart && (
+        <div className="puzzle-toolbar">
+          <button
+            type="button"
+            className="btn btn--restart"
+            aria-label="Перезапустить задачу"
+            title="Перезапустить задачу"
+            onClick={onRestart}
+          >
+            <span className="btn__icon" aria-hidden="true">
+              ↻
+            </span>
+          </button>
+        </div>
+      )}
+
       {loadError && (
         <div className="error-box" role="alert">
           <span>{loadError}</span>
@@ -159,14 +175,6 @@ export function OpeningsPanel({
         <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
           {primaryLabel}
         </button>
-        {canRestart && (
-          <button type="button" className="btn btn--restart" onClick={onRestart}>
-            <span className="btn__icon" aria-hidden="true">
-              ↻
-            </span>
-            Перезапустить задачу
-          </button>
-        )}
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>

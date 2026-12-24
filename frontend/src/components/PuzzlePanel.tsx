@@ -83,8 +83,26 @@ export function PuzzlePanel({
             </button>
           ))}
         </div>
-        <p className="motif-desc">{motifDescription}</p>
       </div>
+
+      {(canRestart || motifDescription) && (
+        <div className="puzzle-toolbar">
+          {canRestart && (
+            <button
+              type="button"
+              className="btn btn--restart"
+              aria-label="Перезапустить задачу"
+              title="Перезапустить задачу"
+              onClick={onRestart}
+            >
+              <span className="btn__icon" aria-hidden="true">
+                ↻
+              </span>
+            </button>
+          )}
+          {motifDescription && <p className="motif-desc">{motifDescription}</p>}
+        </div>
+      )}
 
       {loadError && (
         <div className="error-box" role="alert">
@@ -116,14 +134,6 @@ export function PuzzlePanel({
         <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
           {primaryLabel}
         </button>
-        {canRestart && (
-          <button type="button" className="btn btn--restart" onClick={onRestart}>
-            <span className="btn__icon" aria-hidden="true">
-              ↻
-            </span>
-            Перезапустить задачу
-          </button>
-        )}
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>

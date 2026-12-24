@@ -1,5 +1,6 @@
 import type { Difficulty } from '../api';
 import { RATING_OPTIONS, presetIdForRange, type RatingRange } from '../puzzle/rating';
+import { RatingSelect } from './RatingSelect';
 
 interface RatingRangePickerProps {
   difficulties: Difficulty[];
@@ -51,30 +52,20 @@ export function RatingRangePicker({ difficulties, range, onChange }: RatingRange
       </div>
       <div className="rating-row">
         <span className="rating-row__label">Рейтинг задач</span>
-        <select
-          className="rating-select"
-          aria-label="Минимальный рейтинг задачи"
+        <RatingSelect
+          label="Минимальный рейтинг задачи"
+          prefix="от"
           value={range.min}
-          onChange={(event) => handleMin(Number(event.target.value))}
-        >
-          {options.map((value) => (
-            <option key={value} value={value}>
-              от {value}
-            </option>
-          ))}
-        </select>
-        <select
-          className="rating-select"
-          aria-label="Максимальный рейтинг задачи"
+          options={options}
+          onChange={handleMin}
+        />
+        <RatingSelect
+          label="Максимальный рейтинг задачи"
+          prefix="до"
           value={range.max}
-          onChange={(event) => handleMax(Number(event.target.value))}
-        >
-          {options.map((value) => (
-            <option key={value} value={value}>
-              до {value}
-            </option>
-          ))}
-        </select>
+          options={options}
+          onChange={handleMax}
+        />
         {activePreset === null && <span className="rating-row__hint">свой диапазон</span>}
       </div>
     </div>

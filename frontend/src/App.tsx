@@ -377,7 +377,7 @@ export default function App() {
       : (activeSession?.lastMove ?? null);
   const boardWrongSquares = isTheoryView
     ? theory.wrongSquares
-    : activeRunner.revealFrame
+    : activeRunner.revealFrame || activeRunner.revealing
       ? null
       : (activeSession?.wrongSquares ?? null);
   const movableColor = isTheoryView
@@ -467,6 +467,7 @@ export default function App() {
                     movableColor={movableColor}
                     lastMove={boardLastMove}
                     wrongSquares={boardWrongSquares}
+                    showWrongMark={!isTheoryView}
                     onMove={handleBoardMove}
                   />
                 </section>

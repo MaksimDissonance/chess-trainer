@@ -55,7 +55,10 @@ export function buildStatus(
     case 'opponent':
       return { tone: 'loading', title: 'Соперник отвечает…' };
     case 'wrong':
-      return { tone: 'wrong', title: 'Неверно — попробуйте ещё.' };
+      return {
+        tone: 'wrong',
+        title: 'Неверно — перезапустите задачу, чтобы попробовать ещё.',
+      };
     case 'solved':
       return { tone: 'solved', title: 'Решено!' };
     case 'revealed':

@@ -3,7 +3,6 @@ import { describeError, type Puzzle } from '../api';
 import {
   applyOpponentReply,
   applyPlayerMove,
-  finishWrong,
   revealSolution,
   startSession,
   type PromoPiece,
@@ -14,7 +13,6 @@ import type { Stats } from './status';
 import { EMPTY_STATS, loadStats, saveStats } from './statsStorage';
 
 const OPPONENT_DELAY_MS = 400;
-const WRONG_DELAY_MS = 600;
 const REVEAL_STEP_MS = 600;
 const RECENT_LIMIT = 20;
 
@@ -152,14 +150,11 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       if (result.kind === 'illegal') return;
 
       if (result.kind === 'wrong') {
+        // Ошибочный ход остаётся на доске до перезапуска задачи (или показа решения).
         hadMistakeRef.current = true;
-        setSession(result.state);
-        setStats((prev) => ({ ...prev, mistakes: prev.mistakes + 1, streak: 0 }));
         clearTimer();
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setSession((prev) => (prev && prev.phase === 'wrong' ? finishWrong(prev) : prev));
-        }, WRONG_DELAY_MS);
+        setStats((prev) => ({ ...prev, mistakes: prev.mistakes + 1, streak: 0 }));
+        setSession(result.state);
         return;
       }
 

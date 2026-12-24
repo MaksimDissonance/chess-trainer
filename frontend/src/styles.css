@@ -187,13 +187,14 @@ button {
 
 .content {
   display: flex;
-  align-items: flex-start;
+  flex: 1;
+  align-items: center;
   gap: 24px;
 }
 
 .board-column {
   flex: 0 0 auto;
-  width: min(70vh, 640px);
+  width: min(74vh, 680px);
   max-width: 100%;
 }
 
@@ -222,6 +223,11 @@ button {
 .board-wrap cg-board square.last-move,
 .board-wrap cg-board square.selected {
   background-color: rgba(245, 250, 100, 0.62);
+}
+
+/* Поля ошибочного хода: красный фон клетки под фигурой (как на chess.com). */
+.board-wrap cg-board square.wrong-move {
+  background-color: rgba(224, 93, 93, 0.58);
 }
 
 /* Подсказки возможных ходов как на chess.com: серые точки на пустых полях
@@ -283,11 +289,21 @@ button {
   color: var(--board-light);
 }
 
-.wrong-square {
+/* Крестик в правом верхнем углу поля, куда сделан ошибочный ход (как на chess.com). */
+.wrong-mark {
   position: absolute;
-  width: 12.5%;
-  height: 12.5%;
-  background: rgba(224, 93, 93, 0.6);
+  display: grid;
+  place-items: center;
+  width: clamp(18px, 2.6vh, 28px);
+  height: clamp(18px, 2.6vh, 28px);
+  border-radius: 50%;
+  background: #d9534f;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  font-size: clamp(13px, 1.9vh, 20px);
+  font-weight: 900;
+  line-height: 1;
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 
@@ -619,12 +635,14 @@ button {
   background: var(--surface-hover);
 }
 
-/* Кнопка «Перезапустить задачу» — появляется после ошибки, как красная кнопка retry на chess.com. */
 .btn--restart {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  width: 58px;
+  height: 42px;
+  padding: 0;
   background: #d9534f;
   color: #ffffff;
 }
@@ -635,9 +653,23 @@ button {
 
 .btn__icon {
   display: inline-block;
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 800;
   line-height: 1;
+}
+
+/* Область между фильтрами и статусом: кнопка перезапуска слева, описание приёма рядом. */
+.puzzle-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 37px;
+}
+
+.puzzle-toolbar .motif-desc {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
 }
 
 .stats {
@@ -868,31 +900,147 @@ button {
   font-weight: 600;
 }
 
+/* Кастомный выпадающий список рейтинга в стилистике сайта (вместо системного <select>). */
+
 .rating-select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 5px 24px 5px 8px;
+  position: relative;
+  display: inline-block;
+}
+
+.rating-select__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px 7px 11px;
   border: 1px solid transparent;
-  border-radius: 6px;
-  background-color: var(--surface);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239e9d9b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 7px center;
+  border-radius: 7px;
+  background: var(--surface);
   color: var(--text-soft);
   font: inherit;
   font-size: 13px;
   font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.rating-select:hover {
-  background-color: var(--surface-hover);
-  color: #fff;
+.rating-select__button:hover {
+  background: var(--surface-hover);
+  color: #ffffff;
 }
 
-.rating-select:focus-visible {
+.rating-select__button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.rating-select--open .rating-select__button {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+  color: #ffffff;
+}
+
+.rating-select__chevron {
+  width: 7px;
+  height: 7px;
+  margin-top: -3px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.rating-select__button:hover .rating-select__chevron,
+.rating-select--open .rating-select__chevron {
+  border-color: var(--accent-hover);
+}
+
+.rating-select--open .rating-select__chevron {
+  margin-top: 3px;
+  transform: rotate(-135deg);
+}
+
+.rating-select__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 118px;
+  max-height: 268px;
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-hover) transparent;
+  animation: rating-menu-in 0.12s ease-out;
+}
+
+.rating-select__menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rating-select__menu::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--surface-hover);
+}
+
+.rating-select__menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes rating-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.rating-select__option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+}
+
+.rating-select__option--active {
+  background: var(--surface-hover);
+  color: #ffffff;
+}
+
+.rating-select__option--selected,
+.rating-select__option--selected.rating-select__option--active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rating-select__check {
+  color: var(--accent-hover);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .rating-row__hint {
@@ -1244,10 +1392,11 @@ button {
   .content {
     flex-direction: column;
     align-items: center;
+    justify-content: center;
   }
 
   .board-column {
-    width: min(92vw, 640px);
+    width: min(92vw, 680px);
   }
 
   .panel {

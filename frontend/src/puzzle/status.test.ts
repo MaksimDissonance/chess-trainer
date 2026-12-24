@@ -41,7 +41,7 @@ describe('buildStatus', () => {
     const wrong = applyPlayerMove(state, { from: 'd3', to: 'd4' }).state;
     expect(buildStatus(wrong, false, false, null)).toEqual({
       tone: 'wrong',
-      title: 'Неверно — попробуйте ещё.',
+      title: 'Неверно — перезапустите задачу, чтобы попробовать ещё.',
     });
     expect(buildStatus(null, true, false, null).title).toBe('Загружаем задачу…');
     expect(buildStatus(null, false, false, 'сеть').tone).toBe('error');

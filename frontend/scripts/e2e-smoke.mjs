@@ -124,7 +124,8 @@ try {
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);
   const initialStatus = `${puzzle.sideToMove === 'black' ? 'Ход чёрных' : 'Ход белых'} — найдите лучшую комбинацию.`;
   assert((await statusText()).trim() === initialStatus, `в начале задачи ожидался текст «${initialStatus}», получили «${(await statusText()).trim()}»`);
-  assert((await page.locator('.panel .motif-desc').innerText()).trim() === '', 'для «Все приёмы» не должно быть подписи «задачи всех приёмов вперемешку»');
+  assert((await page.locator('.panel .motif-desc').count()) === 0, 'для «Все приёмы» не должно быть подписи «задачи всех приёмов вперемешку»');
+  assert((await page.locator('.panel .puzzle-toolbar').count()) === 0, 'без ошибки и описания приёма область над статусом должна быть пустой');
   assert((await page.locator('.btn--restart').count()) === 0, 'кнопка перезапуска не должна показываться до ошибки');
 
   // 2. Подсказки ходов: при выборе фигуры появляются серые точки возможных ходов.
@@ -137,23 +138,45 @@ try {
   await clickSquare(firstFrom); // повторный клик по выбранной фигуре снимает выделение
   await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
 
-  // 3. Неверный ход: сообщение, красная подсветка, откат, счётчик ошибок.
+  // 3. Неверный ход: остаётся на доске (как на chess.com) — фигура на поле назначения,
+  // два поля подсвечены, в углу крестик; в области под фильтрами появляется кнопка перезапуска.
   const wrong = wrongMoveFor(puzzle);
   await clickSquare(wrong.from);
   await clickSquare(wrong.to);
   await page.locator('.status-card--wrong').waitFor({ timeout: 3000 });
-  assert((await statusText()).includes('Неверно'), 'нет сообщения «Неверно — попробуйте ещё»');
-  assert((await page.locator('.wrong-square').count()) === 2, 'нет красной подсветки двух клеток');
+  assert((await statusText()).includes('Неверно'), 'нет сообщения «Неверно»');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.board-host square.wrong-move').count()) === 2, 'нет красной подсветки двух клеток');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'нет крестика на поле ошибочного хода');
+  assert((await page.locator('.wrong-mark').innerText()).trim() === '×', 'крестик ошибочного хода не «×»');
   let stats = await statValues();
   assert(stats[1] === 1, `счётчик ошибок должен стать 1, стал ${stats[1]}`);
-  // После ошибки появляется красная кнопка перезапуска задачи (как retry на chess.com).
+  // Кнопка — только значок, в области между фильтрами и статусом (над статусной карточкой).
   const restartButton = page.getByRole('button', { name: 'Перезапустить задачу' });
   await page.locator('.btn--restart').waitFor({ state: 'visible', timeout: 3000 });
   assert((await restartButton.count()) === 1, 'кнопка «Перезапустить задачу» не появилась после ошибки');
-  await page.locator('.status-card--player').waitFor({ timeout: 3000 });
-  assert((await page.locator('.wrong-square').count()) === 0, 'подсветка ошибки не исчезла после отката');
-  assert((await page.locator('.btn--restart').count()) === 1, 'кнопка перезапуска должна оставаться после отката');
-  log(`неверный ход ${wrong.from}→${wrong.to}: подсветка, откат, ошибок = ${stats[1]}, появилась кнопка перезапуска`);
+  assert((await page.locator('.panel .puzzle-toolbar .btn--restart').count()) === 1, 'кнопка перезапуска не в области над статусом');
+  assert((await restartButton.innerText()).trim() === '↻', 'кнопка перезапуска должна быть без текста, только значок');
+  assert(
+    await page.evaluate(() => {
+      const toolbar = document.querySelector('.panel .puzzle-toolbar');
+      const card = document.querySelector('.panel .status-card');
+      return Boolean(toolbar && card && (toolbar.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+    }),
+    'кнопка перезапуска должна находиться выше статусной карточки',
+  );
+  // Фигура останавливается на поле ошибочного хода: через 0.8 с статус всё ещё «Неверно», отката нет.
+  await sleep(800);
+  assert((await page.locator('.status-card--wrong').count()) === 1, 'после ошибки не должно быть автоматического отката');
+  assert((await page.locator('.board-host square.wrong-move').count()) === 2, 'подсветка ошибки исчезла без перезапуска');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'крестик ошибки исчез без перезапуска');
+  stats = await statValues();
+  assert(stats.join('/') === '0/1/0', `после ошибки статистика должна быть 0/1/0, получили ${stats.join('/')}`);
+  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, появилась кнопка перезапуска`);
 
   // 3a. Перезапуск задачи: та же позиция с начала, без нового запроса и без сброса статистики.
   let unexpectedNextPuzzle = 0;
@@ -166,7 +189,13 @@ try {
   page.off('response', countNextPuzzle);
   assert(unexpectedNextPuzzle === 0, 'перезапуск задачи не должен запрашивать новую задачу');
   assert((await statusText()).trim() === initialStatus, 'после перезапуска статус не вернулся к началу задачи');
-  assert((await page.locator('.wrong-square').count()) === 0, 'после перезапуска осталась подсветка ошибки');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 0,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.board-host square.wrong-move').count()) === 0, 'после перезапуска осталась подсветка ошибки');
+  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска остался крестик ошибки');
   stats = await statValues();
   assert(stats.join('/') === '0/1/0', `перезапуск не должен менять статистику, получили ${stats.join('/')}`);
   log('перезапуск задачи: позиция в начале, кнопка скрылась, статистика 0/1/0');
@@ -260,16 +289,37 @@ try {
   assert((await page.locator('.panel .motif-desc').innerText()).trim().length > 0, 'для выбранного приёма пропало его описание');
   log(`фильтры: easy=${easyPuzzle.id} (${easyPuzzle.rating}), fork=${forkPuzzle.id} (${forkPuzzle.rating}), бейдж «Вилка»`);
 
-  // произвольный диапазон рейтинга через селекты «от» / «до»
+  // произвольный диапазон рейтинга через кастомные выпадающие списки «от» / «до»
+  const maxButton = page.getByRole('button', { name: 'Максимальный рейтинг задачи', exact: true });
+  const minButton = page.getByRole('button', { name: 'Минимальный рейтинг задачи', exact: true });
+  const buttonText = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ').trim();
+  assert((await buttonText(maxButton)) === 'до 1299', 'на кнопке максимума не «до 1299» после пресета «Лёгкая»');
   const widenResponse = page.waitForResponse(
     (response) =>
       isRangedPuzzle(response) &&
       response.url().includes('min_rating=600') &&
       response.url().includes('max_rating=1700'),
   );
-  await page.getByLabel('Максимальный рейтинг задачи').selectOption('1700');
+  await maxButton.click();
+  const maxListbox = page.getByRole('listbox', { name: 'Максимальный рейтинг задачи' });
+  await maxListbox.waitFor({ state: 'visible', timeout: 3000 });
+  assert((await maxListbox.getByRole('option').count()) > 10, 'в списке максимума мало вариантов рейтинга');
+  assert(
+    (await maxListbox.locator('[role="option"][aria-selected="true"]').innerText()).includes('1299'),
+    'в списке не отмечен текущий максимум 1299',
+  );
+  await maxListbox.getByRole('option', { name: '1700', exact: true }).click();
+  await maxListbox.waitFor({ state: 'detached', timeout: 3000 });
   const widenPuzzle = await (await widenResponse).json();
   assert(widenPuzzle.rating >= 600 && widenPuzzle.rating <= 1700, 'рейтинг вне 600–1700');
+  assert((await buttonText(maxButton)) === 'до 1700', 'на кнопке максимума не «до 1700»');
+  // кастомный список: открывается с клавиатуры и закрывается по Escape
+  await minButton.focus();
+  await page.keyboard.press('ArrowDown');
+  const minListbox = page.getByRole('listbox', { name: 'Минимальный рейтинг задачи' });
+  await minListbox.waitFor({ state: 'visible', timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await minListbox.waitFor({ state: 'detached', timeout: 3000 });
 
   const customResponse = page.waitForResponse(
     (response) =>
@@ -277,17 +327,22 @@ try {
       response.url().includes('min_rating=1500') &&
       response.url().includes('max_rating=1700'),
   );
-  await page.getByLabel('Минимальный рейтинг задачи').selectOption('1500');
+  await minButton.click();
+  await page
+    .getByRole('listbox', { name: 'Минимальный рейтинг задачи' })
+    .getByRole('option', { name: '1500', exact: true })
+    .click();
   const customPuzzle = await (await customResponse).json();
   assert(customPuzzle.rating >= 1500 && customPuzzle.rating <= 1700, 'рейтинг вне 1500–1700');
   assert(customPuzzle.motif === 'fork', 'при смене рейтинга потерялся выбранный приём');
+  assert((await buttonText(minButton)) === 'от 1500', 'на кнопке минимума не «от 1500»');
   await page.waitForFunction(
     () => document.querySelector('.rating-row__hint')?.textContent?.trim() === 'свой диапазон',
     null,
     { timeout: 3000 },
   );
   assert((await page.locator('.segmented__btn--active').count()) === 0, 'пресет не должен быть активен для своего диапазона');
-  log(`свой рейтинг: ${customPuzzle.id} (${customPuzzle.rating}, диапазон 1500–1700)`);
+  log(`свой рейтинг: ${customPuzzle.id} (${customPuzzle.rating}, диапазон 1500–1700), кастомные списки «от»/«до»`);
 
   if (SCREENSHOT_PATH) {
     await page.screenshot({ path: SCREENSHOT_PATH, fullPage: false });
@@ -322,10 +377,13 @@ try {
   await clickSquare('g8');
   await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
   assert((await page.locator('.promotion-choice').count()) === 4, 'оверлей превращения не показался');
-  // Сначала неверная фигура — конь: должна быть ошибка, затем ферзь — мат.
+  // Сначала неверная фигура — конь: ошибка с фигурой на доске и крестиком, затем перезапуск и ферзь — мат.
   await page.getByRole('button', { name: 'Конь', exact: true }).click();
   await page.locator('.status-card--wrong').waitFor({ timeout: 3000 });
+  assert((await page.locator('.wrong-mark').count()) === 1, 'после неверного превращения нет крестика на поле g8');
+  await page.getByRole('button', { name: 'Перезапустить задачу' }).click();
   await page.locator('.status-card--player').waitFor({ timeout: 3000 });
+  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска остался крестик ошибки');
   await clickSquare('g7');
   await clickSquare('g8');
   await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
@@ -564,11 +622,21 @@ try {
   await clickSquare('c5');
   await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
   assert((await page.locator('.panel--theory .status-text').innerText()).includes('Неверно'), 'нет сообщения «Неверно» в теории');
-  assert((await page.locator('.board-wrap .wrong-square').count()) === 2, 'нет подсветки неверного хода в теории');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.board-host square.wrong-move').count()) === 2, 'нет подсветки неверного хода в теории');
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/0/1', `после неверного хода в теории ожидалось 0/0/1, получили ${theoryStats.join('/')}`);
   await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
-  assert((await page.locator('.board-wrap .wrong-square').count()) === 0, 'подсветка ошибки в теории не исчезла');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 0,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.board-host square.wrong-move').count()) === 0, 'подсветка ошибки в теории не исчезла');
 
   // верный ход e6: соперник отвечает по книге, возвращается наш ход
   await clickSquare('e7');
@@ -766,8 +834,8 @@ try {
     null,
     { timeout: 8000 },
   );
-  assert((await page.getByLabel('Минимальный рейтинг задачи').inputValue()) === '1300', 'мин. рейтинг не сбросился к 1300');
-  assert((await page.getByLabel('Максимальный рейтинг задачи').inputValue()) === '1899', 'макс. рейтинг не сбросился к 1899');
+  assert((await buttonText(page.getByRole('button', { name: 'Минимальный рейтинг задачи', exact: true }))) === 'от 1300', 'мин. рейтинг не сбросился к 1300');
+  assert((await buttonText(page.getByRole('button', { name: 'Максимальный рейтинг задачи', exact: true }))) === 'до 1899', 'макс. рейтинг не сбросился к 1899');
   log('сброс настроек: средняя сложность 1300–1899 и «Все приёмы» восстановлены');
 
   // сброс настроек вернул тренажёр теории к французской защите в режиме «Соперник»

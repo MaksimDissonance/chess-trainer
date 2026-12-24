@@ -82,13 +82,18 @@ export function applyPlayerMove(state: SessionState, move: UiMove): MoveResult {
     !isExpected && chess.isCheckmate() && state.puzzle.themes.includes('mateIn1');
 
   if (!isExpected && !isAltMate) {
+    // Ошибочный ход остаётся на доске (как на chess.com): фигура на поле назначения,
+    // оба поля подсвечены, в углу — крестик. Вернуть задачу в начало можно кнопкой
+    // «Перезапустить задачу»; ходы в фазе wrong игнорируются.
     return {
       kind: 'wrong',
       state: {
         ...state,
         phase: 'wrong',
         mistakes: state.mistakes + 1,
-        wrongSquares: [move.from, move.to],
+        fen: chess.fen(),
+        lastMove: null,
+        wrongSquares: [played.from, played.to],
       },
     };
   }
@@ -134,11 +139,6 @@ export function applyPlayerMove(state: SessionState, move: UiMove): MoveResult {
   };
 }
 
-export function finishWrong(state: SessionState): SessionState {
-  if (state.phase !== 'wrong') return state;
-  return { ...state, phase: 'player', wrongSquares: null };
-}
-
 export function applyOpponentReply(state: SessionState): SessionState {
   if (state.phase !== 'opponent') return state;
 
@@ -165,7 +165,12 @@ export function revealSolution(state: SessionState): {
     return { state, frames: [] };
   }
 
-  const chess = new Chess(state.fen);
+  // Решение всегда проигрывается с корректной позиции после step полуходов:
+  // в фазе wrong на доске может стоять ошибочный ход, который в решение не входит.
+  const chess = new Chess(state.puzzle.fen);
+  for (const uci of state.puzzle.moves.slice(0, state.step)) {
+    chess.move(parseUci(uci));
+  }
   const frames: RevealFrame[] = [];
   const solutionSan = [...state.solutionSan];
   let lastMove = state.lastMove;

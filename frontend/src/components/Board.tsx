@@ -15,6 +15,8 @@ interface BoardProps {
   movableColor?: BoardColor;
   lastMove: [string, string] | null;
   wrongSquares?: [string, string] | null;
+  /** Рисовать ли крестик на поле назначения (в задачах ошибочный ход остаётся на доске). */
+  showWrongMark?: boolean;
   onMove: (from: string, to: string, promotion?: PromoRole) => void;
 }
 
@@ -68,7 +70,7 @@ function computeDests(chess: Chess): Map<Key, Key[]> {
   return dests;
 }
 
-export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, onMove }: BoardProps) {
+export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, showWrongMark = true, onMove }: BoardProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const groundRef = useRef<Api | null>(null);
   const onMoveRef = useRef(onMove);
@@ -172,6 +174,17 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       turnColor: turn,
       check: chess.inCheck() ? turn : false,
       lastMove: toKeys(lastMove),
+      // Подсветка полей ошибочного хода рисуется фоном клеток (под фигурой), как на chess.com.
+      highlight: {
+        lastMove: true,
+        check: true,
+        custom: wrongSquares
+          ? new Map<Key, string>([
+              [wrongSquares[0] as Key, 'wrong-move'],
+              [wrongSquares[1] as Key, 'wrong-move'],
+            ])
+          : undefined,
+      },
       movable: {
         free: false,
         color: movableColor,
@@ -192,6 +205,8 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
   const promoTop = promoXY ? (promoXY.y >= 4 ? promoXY.y - 3 : promoXY.y) : 0;
   const blockerRings =
     selected && movableColor ? computeBlockerSquares(fen, selected) : [];
+  // Крестик на поле назначения ошибочного хода (как на chess.com).
+  const wrongMark = wrongSquares && showWrongMark ? squareToXY(wrongSquares[1], orientation) : null;
 
   return (
     <div className="board-wrap">
@@ -239,18 +254,17 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
         </div>
       )}
 
-      {wrongSquares && (
+      {wrongMark && (
         <div className="board-overlay" aria-hidden="true">
-          {wrongSquares.map((square) => {
-            const { x, y } = squareToXY(square, orientation);
-            return (
-              <div
-                key={square}
-                className="wrong-square"
-                style={{ left: `${x * 12.5}%`, top: `${y * 12.5}%` }}
-              />
-            );
-          })}
+          <div
+            className="wrong-mark"
+            style={{
+              left: `${(wrongMark.x + 0.84) * 12.5}%`,
+              top: `${(wrongMark.y + 0.08) * 12.5}%`,
+            }}
+          >
+            ×
+          </div>
         </div>
       )}
 

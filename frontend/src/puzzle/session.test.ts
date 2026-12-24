@@ -3,7 +3,6 @@ import { Chess } from 'chess.js';
 import {
   applyOpponentReply,
   applyPlayerMove,
-  finishWrong,
   revealSolution,
   startSession,
   type PromoPiece,
@@ -49,35 +48,31 @@ describe('applyPlayerMove', () => {
     expect(result.state).toEqual(state);
   });
 
-  it('неверный ход засчитывается, позиция не меняется, подсветка запоминается', () => {
+  it('неверный ход засчитывается и остаётся на доске: фигура на поле назначения, оба поля подсвечены', () => {
     const state = startSession(comboPuzzle);
     const result = applyPlayerMove(state, { from: 'd3', to: 'd4' });
     expect(result.kind).toBe('wrong');
     expect(result.state.phase).toBe('wrong');
-    expect(result.state.fen).toBe(state.fen);
+    // на доске показывается позиция после ошибочного хода (до перезапуска задачи)
+    expect(result.state.fen).toBe(replay(comboPuzzle.fen, ['d3d4']));
+    expect(result.state.lastMove).toBeNull();
     expect(result.state.step).toBe(0);
     expect(result.state.mistakes).toBe(1);
     expect(result.state.wrongSquares).toEqual(['d3', 'd4']);
     expect(result.state.solutionSan).toEqual([]);
   });
 
-  it('finishWrong возвращает ход игроку, сохраняя счётчик ошибок', () => {
+  it('перезапуск задачи (startSession) возвращает исходную позицию и сбрасывает ошибки задачи', () => {
     const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
-    const back = finishWrong(wrong);
-    expect(back.phase).toBe('player');
-    expect(back.wrongSquares).toBeNull();
-    expect(back.mistakes).toBe(1);
-    expect(back.fen).toBe(comboPuzzle.fen);
+    const restarted = startSession(comboPuzzle);
+    expect(restarted.phase).toBe('player');
+    expect(restarted.wrongSquares).toBeNull();
+    expect(restarted.fen).toBe(comboPuzzle.fen);
+    expect(restarted.mistakes).toBe(0);
+    expect(wrong.phase).toBe('wrong');
   });
 
-  it('повторная ошибка после возврата к ходу увеличивает счётчик', () => {
-    const first = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
-    const second = applyPlayerMove(finishWrong(first), { from: 'd3', to: 'd4' }).state;
-    expect(second.mistakes).toBe(2);
-    expect(second.phase).toBe('wrong');
-  });
-
-  it('во время фазы wrong ходы игнорируются', () => {
+  it('во время фазы wrong ходы игнорируются (пока задачу не перезапустили)', () => {
     const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
     const result = applyPlayerMove(wrong, { from: 'e6', to: 'e7' });
     expect(result.kind).toBe('illegal');
@@ -135,11 +130,6 @@ describe('applyOpponentReply', () => {
     const state = startSession(comboPuzzle);
     expect(applyOpponentReply(state)).toEqual(state);
   });
-
-  it('finishWrong в фазе player ничего не делает', () => {
-    const state = startSession(comboPuzzle);
-    expect(finishWrong(state)).toEqual(state);
-  });
 });
 
 describe('альтернативный мат в mateIn1', () => {
@@ -165,13 +155,16 @@ describe('превращение пешки', () => {
     expect(result.kind).toBe('illegal');
   });
 
-  it('неверная фигура — ошибка, после неё верная фигура засчитывается', () => {
+  it('неверная фигура — ошибка с превращённой фигурой на доске; после перезапуска верная фигура засчитывается', () => {
     const wrong = applyPlayerMove(startSession(promoPuzzle), { from: 'g7', to: 'g8', promotion: 'n' });
     expect(wrong.kind).toBe('wrong');
-    expect(wrong.state.fen).toBe(promoPuzzle.fen);
+    expect(wrong.state.fen).toBe(replay(promoPuzzle.fen, ['g7g8n']));
+    expect(wrong.state.wrongSquares).toEqual(['g7', 'g8']);
     expect(wrong.state.mistakes).toBe(1);
+    // пока задачу не перезапустили, ходы игнорируются
+    expect(applyPlayerMove(wrong.state, { from: 'g7', to: 'g8', promotion: 'q' }).kind).toBe('illegal');
 
-    const solved = applyPlayerMove(finishWrong(wrong.state), { from: 'g7', to: 'g8', promotion: 'q' });
+    const solved = applyPlayerMove(startSession(promoPuzzle), { from: 'g7', to: 'g8', promotion: 'q' });
     expect(solved.kind).toBe('solved');
     expect(solved.state.solutionSan).toEqual(['g8=Q#']);
     expect(new Chess(solved.state.fen).isCheckmate()).toBe(true);
@@ -209,10 +202,13 @@ describe('revealSolution', () => {
 
   it('после ошибки решение проигрывается с позиции до ошибки', () => {
     const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
+    expect(wrong.fen).not.toBe(comboPuzzle.fen); // ошибочный ход остался на доске
     const { state: revealed, frames } = revealSolution(wrong);
     expect(frames).toHaveLength(5);
+    expect(frames[0].lastMove).toEqual(['e6', 'e7']);
     expect(revealed.wrongSquares).toBeNull();
     expect(revealed.solutionSan).toEqual(COMBO_SAN);
+    expect(revealed.fen).toBe(replay(comboPuzzle.fen, comboPuzzle.moves));
   });
 
   it('для уже решённой задачи возвращает пустые frames и то же состояние', () => {
