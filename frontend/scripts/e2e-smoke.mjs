@@ -91,6 +91,27 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Полное прохождение линии в режиме «Теория → Линии»: наши ходы кликами по UCI из API,
+// ответы соперника доигрываются автоматически; проверяем подсказку на каждом нашем ходе.
+async function playTheoryLine(line) {
+  for (let i = 0; i < line.moves.length; i += 1) {
+    if (i % 2 !== 0) continue; // ходы соперника играются автоматически
+    const uci = line.moves[i];
+    await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+    await sleep(360); // даём доиграть анимации ходов перед кликами
+    assert(
+      (await page.locator('.panel--theory .theory-hint__san').innerText()).trim() === line.san[i],
+      `подсказка линии на полуходе ${i} не ${line.san[i]}`,
+    );
+    await clickSquare(uci.slice(0, 2));
+    await clickSquare(uci.slice(2, 4));
+    // Даём React отрисовать наш ход (статус «Соперник отвечает по линии…»), затем
+    // следующий шаг цикла дождётся возврата нашего хода после ответа соперника.
+    await sleep(150);
+  }
+  await page.locator('.panel--theory .status-card--solved').waitFor({ timeout: 8000 });
+}
+
 const isNextPuzzleResponse = (response) =>
   response.url().includes('/api/puzzles/next') && response.status() === 200;
 
@@ -101,6 +122,10 @@ try {
   const puzzle = await (await firstResponse).json();
   await page.locator('.status-card--player').waitFor({ timeout: 10000 });
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);
+  const initialStatus = `${puzzle.sideToMove === 'black' ? 'Ход чёрных' : 'Ход белых'} — найдите лучшую комбинацию.`;
+  assert((await statusText()).trim() === initialStatus, `в начале задачи ожидался текст «${initialStatus}», получили «${(await statusText()).trim()}»`);
+  assert((await page.locator('.panel .motif-desc').innerText()).trim() === '', 'для «Все приёмы» не должно быть подписи «задачи всех приёмов вперемешку»');
+  assert((await page.locator('.btn--restart').count()) === 0, 'кнопка перезапуска не должна показываться до ошибки');
 
   // 2. Подсказки ходов: при выборе фигуры появляются серые точки возможных ходов.
   const firstFrom = puzzle.moves[0].slice(0, 2);
@@ -121,9 +146,30 @@ try {
   assert((await page.locator('.wrong-square').count()) === 2, 'нет красной подсветки двух клеток');
   let stats = await statValues();
   assert(stats[1] === 1, `счётчик ошибок должен стать 1, стал ${stats[1]}`);
+  // После ошибки появляется красная кнопка перезапуска задачи (как retry на chess.com).
+  const restartButton = page.getByRole('button', { name: 'Перезапустить задачу' });
+  await page.locator('.btn--restart').waitFor({ state: 'visible', timeout: 3000 });
+  assert((await restartButton.count()) === 1, 'кнопка «Перезапустить задачу» не появилась после ошибки');
   await page.locator('.status-card--player').waitFor({ timeout: 3000 });
   assert((await page.locator('.wrong-square').count()) === 0, 'подсветка ошибки не исчезла после отката');
-  log(`неверный ход ${wrong.from}→${wrong.to}: подсветка, откат, ошибок = ${stats[1]}`);
+  assert((await page.locator('.btn--restart').count()) === 1, 'кнопка перезапуска должна оставаться после отката');
+  log(`неверный ход ${wrong.from}→${wrong.to}: подсветка, откат, ошибок = ${stats[1]}, появилась кнопка перезапуска`);
+
+  // 3a. Перезапуск задачи: та же позиция с начала, без нового запроса и без сброса статистики.
+  let unexpectedNextPuzzle = 0;
+  const countNextPuzzle = (response) => {
+    if (isNextPuzzleResponse(response)) unexpectedNextPuzzle += 1;
+  };
+  page.on('response', countNextPuzzle);
+  await restartButton.click();
+  await page.locator('.btn--restart').waitFor({ state: 'detached', timeout: 3000 });
+  page.off('response', countNextPuzzle);
+  assert(unexpectedNextPuzzle === 0, 'перезапуск задачи не должен запрашивать новую задачу');
+  assert((await statusText()).trim() === initialStatus, 'после перезапуска статус не вернулся к началу задачи');
+  assert((await page.locator('.wrong-square').count()) === 0, 'после перезапуска осталась подсветка ошибки');
+  stats = await statValues();
+  assert(stats.join('/') === '0/1/0', `перезапуск не должен менять статистику, получили ${stats.join('/')}`);
+  log('перезапуск задачи: позиция в начале, кнопка скрылась, статистика 0/1/0');
 
   // 3. Решение: первый ход — перетаскиванием, остальные — кликами; превращение — через оверлей.
   const playerMoves = puzzle.moves.filter((_, index) => index % 2 === 0);
@@ -211,6 +257,7 @@ try {
   assert(forkPuzzle.motif === 'fork', 'вернулась задача не на вилку');
   await page.locator('.status-card--player').waitFor();
   assert((await page.locator('.badge--accent').innerText()).trim() === 'Вилка', 'бейдж приёма не обновился');
+  assert((await page.locator('.panel .motif-desc').innerText()).trim().length > 0, 'для выбранного приёма пропало его описание');
   log(`фильтры: easy=${easyPuzzle.id} (${easyPuzzle.rating}), fork=${forkPuzzle.id} (${forkPuzzle.rating}), бейдж «Вилка»`);
 
   // произвольный диапазон рейтинга через селекты «от» / «до»
@@ -591,26 +638,15 @@ try {
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/2/2', `после ошибки в линии ожидалось 0/2/2, получили ${theoryStats.join('/')}`);
 
-  for (let i = 0; i < londonMain.moves.length; i += 1) {
-    const uci = londonMain.moves[i];
-    if (i % 2 !== 0) continue; // ходы соперника играются автоматически
-    await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
-    await sleep(360); // даём доиграть анимации ходов перед кликами
-    assert(
-      (await page.locator('.panel--theory .theory-hint__san').innerText()).trim() === londonMain.san[i],
-      `подсказка линии на полуходе ${i} не ${londonMain.san[i]}`,
-    );
-    await clickSquare(uci.slice(0, 2));
-    await clickSquare(uci.slice(2, 4));
-    // Даём React отрисовать наш ход (статус «Соперник отвечает по линии…»), затем
-    // следующий шаг цикла дождётся возврата нашего хода после ответа соперника.
-    await sleep(150);
-  }
-  await page.locator('.panel--theory .status-card--solved').waitFor({ timeout: 8000 });
+  await playTheoryLine(londonMain);
   assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'нет сообщения «Линия пройдена»');
   assert((await page.locator('.panel--theory .solution-line').innerText()).trim() === londonMain.san.join(' '), 'SAN пройденной линии не совпал');
   theoryStats = await statValues();
-  assert(theoryStats.join('/') === '1/8/2', `после прохождения линии ожидалось 1/8/2, получили ${theoryStats.join('/')}`);
+  const afterLondonLine = [1, 2 + londonMain.moves.length / 2, 2];
+  assert(
+    theoryStats.join('/') === afterLondonLine.join('/'),
+    `после прохождения линии Лондона ожидалось ${afterLondonLine.join('/')}, получили ${theoryStats.join('/')}`,
+  );
   log(`линия Лондона пройдена: ${londonMain.san.join(' ')}, статистика теории ${theoryStats.join('/')}`);
 
   // «Следующая линия» переключает на следующую линию
@@ -618,6 +654,34 @@ try {
   await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
   assert((await page.locator('.panel--theory .badge').allInnerTexts()).some((t) => t.includes('Линия 2 из')), 'следующая линия не выбралась');
   log('следующая линия: переключение работает');
+
+  // Главная линия французской защиты: в ней есть рокировка O-O — проверяем, что она
+  // проигрывается из книги (UCI рокировки стандартный, e1g1), а не падает с ошибкой.
+  const frenchMain = theoryInfo.openings
+    .find((o) => o.id === 'french')
+    .lines.find((l) => l.id === 'main');
+  assert(frenchMain.san.includes('O-O'), 'во французской главной линии нет рокировки для проверки');
+  await page.locator('.panel--theory .opening-card', { hasText: 'Французская защита' }).click();
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 5000 });
+  assert((await page.locator('.panel--theory .opening-card--active').innerText()).includes('Французская защита'), 'в режиме линий не переключился дебют');
+  await page.locator('.panel--theory .line-option').first().click();
+  await page.waitForFunction(
+    (expected) =>
+      document.querySelector('.panel--theory .line-option--active')?.getAttribute('title') === expected &&
+      document.querySelector('.panel--theory .status-card--player') !== null,
+    frenchMain.san.join(' '),
+    { timeout: 5000 },
+  );
+  await playTheoryLine(frenchMain);
+  assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'французская линия не завершилась');
+  assert((await page.locator('.panel--theory .solution-line').innerText()).trim() === frenchMain.san.join(' '), 'SAN французской линии не совпал');
+  theoryStats = await statValues();
+  const afterFrenchLine = [2, 2 + londonMain.moves.length / 2 + frenchMain.moves.length / 2, 2];
+  assert(
+    theoryStats.join('/') === afterFrenchLine.join('/'),
+    `после французской линии ожидалось ${afterFrenchLine.join('/')}, получили ${theoryStats.join('/')}`,
+  );
+  log(`главная линия французской защиты с рокировкой пройдена (${frenchMain.san.length} полуходов), статистика теории ${theoryStats.join('/')}`);
 
   // возвращаемся в «Задачи» — тактическая лента и её статистика сохранились отдельно
   await page.getByRole('button', { name: 'Задачи', exact: true }).click();
@@ -649,9 +713,13 @@ try {
     /дебюты[\s\S]*решено:\s*1[\s\S]*ошибок:\s*0[\s\S]*серия:\s*1/i.test(settingsItems[1]),
     `в настройках неверная статистика дебютов: ${JSON.stringify(settingsItems[1])}`,
   );
+  const expectedTheory = [2, 2 + londonMain.moves.length / 2 + frenchMain.moves.length / 2, 2];
   assert(
-    /теория дебютов[\s\S]*пройдено:\s*1[\s\S]*верных ходов:\s*8[\s\S]*ошибок:\s*2/i.test(settingsItems[2]),
-    `в настройках неверная статистика теории: ${JSON.stringify(settingsItems[2])}`,
+    new RegExp(
+      `теория дебютов[\\s\\S]*пройдено:\\s*${expectedTheory[0]}[\\s\\S]*верных ходов:\\s*${expectedTheory[1]}[\\s\\S]*ошибок:\\s*${expectedTheory[2]}`,
+      'i',
+    ).test(settingsItems[2]),
+    `в настройках неверная статистика теории (ожидалось ${expectedTheory.join('/')}): ${JSON.stringify(settingsItems[2])}`,
   );
 
   await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).click();

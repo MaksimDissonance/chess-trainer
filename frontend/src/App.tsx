@@ -80,7 +80,12 @@ export default function App() {
   const [motif, setMotif] = useState<string>(() => readSetting(STORAGE_MOTIF, 'any'));
   const bootedTacticsRef = useRef(false);
   const tactics = usePuzzleRunner(STATS_KEY_TACTICS);
-  const { loadWith: loadTacticsWith, reload: reloadTactics, resetStats: resetTacticsStats } = tactics;
+  const {
+    loadWith: loadTacticsWith,
+    reload: reloadTactics,
+    restart: restartTactics,
+    resetStats: resetTacticsStats,
+  } = tactics;
 
   // --- Раздел «Дебюты» ---
   const [openings, setOpenings] = useState<OpeningsMeta | null>(null);
@@ -96,6 +101,7 @@ export default function App() {
   const {
     loadWith: loadOpeningWith,
     reload: reloadOpening,
+    restart: restartOpening,
     resetStats: resetOpeningStats,
   } = openingRunner;
 
@@ -479,6 +485,7 @@ export default function App() {
                       onRange={handleRange}
                       onMotif={handleMotif}
                       onNew={handleTacticsNew}
+                      onRestart={restartTactics}
                       onReveal={tactics.handleReveal}
                       onRetry={handleTacticsRetry}
                     />
@@ -500,6 +507,7 @@ export default function App() {
                     onSituation={handleSituation}
                     onRange={handleOpeningRange}
                     onNew={handleOpeningsNew}
+                    onRestart={restartOpening}
                     onReveal={openingRunner.handleReveal}
                     onRetry={handleOpeningsRetry}
                   />

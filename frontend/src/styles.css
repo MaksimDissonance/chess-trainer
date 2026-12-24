@@ -619,6 +619,27 @@ button {
   background: var(--surface-hover);
 }
 
+/* Кнопка «Перезапустить задачу» — появляется после ошибки, как красная кнопка retry на chess.com. */
+.btn--restart {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #d9534f;
+  color: #ffffff;
+}
+
+.btn--restart:hover:not(:disabled) {
+  background: #e66763;
+}
+
+.btn__icon {
+  display: inline-block;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+}
+
 .stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

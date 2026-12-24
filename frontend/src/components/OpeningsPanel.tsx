@@ -1,7 +1,7 @@
 import type { OpeningsMeta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
 import type { SessionState } from '../puzzle/session';
-import { buildStatus, type Stats } from '../puzzle/status';
+import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
 
 interface OpeningsPanelProps {
@@ -18,6 +18,7 @@ interface OpeningsPanelProps {
   onSituation: (id: string) => void;
   onRange: (range: RatingRange) => void;
   onNew: () => void;
+  onRestart: () => void;
   onReveal: () => void;
   onRetry: () => void;
 }
@@ -36,6 +37,7 @@ export function OpeningsPanel({
   onSituation,
   onRange,
   onNew,
+  onRestart,
   onReveal,
   onRetry,
 }: OpeningsPanelProps) {
@@ -47,6 +49,7 @@ export function OpeningsPanel({
   const phase = session?.phase;
   const isFinished = phase === 'solved' || phase === 'revealed';
   const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
+  const canRestart = canRestartPuzzle(session, loading, revealing);
   const showSolution = session !== null && isFinished && session.solutionSan.length > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
@@ -156,6 +159,14 @@ export function OpeningsPanel({
         <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
           {primaryLabel}
         </button>
+        {canRestart && (
+          <button type="button" className="btn btn--restart" onClick={onRestart}>
+            <span className="btn__icon" aria-hidden="true">
+              ↻
+            </span>
+            Перезапустить задачу
+          </button>
+        )}
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>

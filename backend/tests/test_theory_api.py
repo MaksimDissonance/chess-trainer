@@ -1,4 +1,5 @@
 import importlib.util
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -61,7 +62,18 @@ LONDON_SPEC = {
     ("d2d4", "d7d5", "c1f4", "g8f6"): [M("g1f3", 25, 0, 25), M("e2e3", 10, 0, 10)],
     ("d2d4", "d7d5", "c1f4", "g8f6", "g1f3"): [],
     ("d2d4", "e7e6"): [M("c2c4", 10, 0, 10)],
-    ("d2d4", "g8f6", "g1f3", "g7g6"): [M("c1f4", 4, 0, 4)],
+    # Ветка с рокировками: Explorer отдаёт их как e8h8/e1h1, в книге и API — e8g8/e1g1.
+    ("d2d4", "g8f6", "g1f3", "g7g6"): [M("c1f4", 90, 0, 80), M("e2e3", 45, 0, 40)],
+    ("d2d4", "g8f6", "g1f3", "g7g6", "e2e3"): [M("f8g7", 40, 0, 36), M("d7d6", 4, 0, 4)],
+    ("d2d4", "g8f6", "g1f3", "g7g6", "e2e3", "f8g7"): [M("f1d3", 30, 0, 27), M("f1e2", 8, 0, 7)],
+    ("d2d4", "g8f6", "g1f3", "g7g6", "e2e3", "f8g7", "f1d3"): [
+        M("e8h8", 25, 2, 20),
+        M("d7d6", 10, 0, 8),
+    ],
+    ("d2d4", "g8f6", "g1f3", "g7g6", "e2e3", "f8g7", "f1d3", "e8g8"): [
+        M("e1h1", 22, 2, 18),
+        M("b1c3", 12, 0, 10),
+    ],
 }
 
 SPECS = {"french": FRENCH_SPEC, "london": LONDON_SPEC}
@@ -148,6 +160,21 @@ def test_london_move_filter():
     assert bob.is_london_our_move(board, "c2c3")
     for bad in ("c2c4", "c1g5", "b1c3"):
         assert not bob.is_london_our_move(board, bad)
+
+
+    # нестандартная запись рокировки от Explorer («король на ладью») нормализуется
+    data = {
+        "white": 30,
+        "draws": 5,
+        "black": 25,
+        "moves": [
+            {"uci": "e8h8", "san": "O-O", "white": 20, "draws": 3, "black": 17},
+            {"uci": "e8a8", "san": "O-O-O", "white": 10, "draws": 2, "black": 8},
+        ],
+    }
+    pos = bob.Explorer._parse(data)
+    assert [m.uci for m in pos.moves] == ["e8g8", "e8c8"]
+    assert [m.san for m in pos.moves] == ["O-O", "O-O-O"]
 
 
 def test_french_move_filter():
@@ -237,8 +264,8 @@ def test_french_root_and_our_moves(book_client):
     assert after["lastMove"] == ["e7", "e6"]
     assert after["lastMoveSan"] == "e6"
     assert [m["uci"] for m in after["moves"]] == ["d2d4", "g1f3", "d1h5"]
-    assert after["moves"][0]["isBest"] is True
-    assert after["moves"][1]["isBest"] is False
+    # у ходов соперника isBest не выставляется (главный ход — только наш)
+    assert all(m["isBest"] is False for m in after["moves"])
     assert sum(m["weight"] for m in after["moves"]) == pytest.approx(1.0)
     assert after["moves"][0]["frequency"] == pytest.approx(250 / 290, abs=1e-3)
 
@@ -248,7 +275,7 @@ def test_french_opponent_moves_after_our_opening_setup(book_client):
     after = node(book_client, "french", "e7e6 g1f3 d7d5").json()
     assert after["ourTurn"] is False
     assert [m["uci"] for m in after["moves"]] == ["d2d4", "c2c4"]
-    assert after["moves"][0]["isBest"] is True
+    assert all(m["isBest"] is False for m in after["moves"])
 
 
 def test_london_our_moves_best_and_acceptable(book_client):
@@ -266,6 +293,39 @@ def test_london_our_moves_best_and_acceptable(book_client):
     assert after["moves"][0]["frequency"] == pytest.approx(200 / 380, abs=1e-3)
     assert after["moves"][1]["weight"] == pytest.approx(60 / 260, abs=1e-3)
     assert after["moves"][1]["isBest"] is False
+
+
+def test_london_castling_normalized_and_playable(book_client):
+    base = "d2d4 g8f6 g1f3 g7g6 e2e3 f8g7 f1d3"
+    before = node(book_client, "london", base).json()
+    assert before["ourTurn"] is False  # ход чёрных (соперник)
+    castling = [m for m in before["moves"] if m["san"] == "O-O"]
+    assert len(castling) == 1, "у соперника нет рокировки O-O в книге"
+    # рокировка из Explorer (e8h8) сохранена в стандартной записи и не помечена главной
+    assert castling[0]["uci"] == "e8g8"
+    assert castling[0]["isBest"] is False
+
+    after = node(book_client, "london", f"{base} e8g8").json()
+    assert after["lastMove"] == ["e8", "g8"]
+    assert after["lastMoveSan"] == "O-O"
+    assert after["ourTurn"] is True
+    # наша рокировка (e1h1 → e1g1) проходит фильтр лондонской системы и становится главной
+    assert [m["uci"] for m in after["moves"]] == ["e1g1"]
+    assert after["moves"][0]["san"] == "O-O"
+    assert after["moves"][0]["isBest"] is True
+
+    leaf = node(book_client, "london", f"{base} e8g8 e1g1").json()
+    assert leaf["terminal"] is True
+    assert leaf["lastMove"] == ["e1", "g1"]
+    assert leaf["lastMoveSan"] == "O-O"
+
+    # все UCI пути — стандартные и легальные для обычных шахмат (как в chess.js)
+    board = chess.Board()
+    for uci in f"{base} e8g8 e1g1".split():
+        move = chess.Move.from_uci(uci)
+        assert move in board.legal_moves
+        assert board.uci(move) == uci
+        board.push(move)
 
 
 def test_node_terminal_and_empty_moves(book_client):
@@ -301,3 +361,43 @@ def test_theory_validation_and_missing_book(book_client, tmp_path):
     ):
         assert response.status_code == 503
         assert "build_opening_book.py" in response.json()["detail"]
+
+
+def test_theory_corrupt_book_returns_503(tmp_path):
+    # файл есть, но это не SQLite
+    garbage = tmp_path / "garbage.sqlite"
+    garbage.write_bytes(b"this is not a sqlite database at all")
+    # файл — SQLite, но без таблиц книги
+    empty_db = tmp_path / "empty.sqlite"
+    sqlite3.connect(empty_db).close()
+
+    for bad_book in (garbage, empty_db):
+        client = TestClient(create_app(book_path=bad_book))
+        for response in (
+            client.get("/api/theory"),
+            client.get("/api/theory/node", params={"opening": "french"}),
+        ):
+            assert response.status_code == 503, (bad_book.name, response.status_code, response.text)
+            assert "build_opening_book.py" in response.json()["detail"]
+
+
+def test_builder_defaults_match_readme_and_meta(book_db):
+    """Значения по умолчанию соответствуют книге из README; параметры сборки пишутся в book_meta."""
+    defaults = bob.BuildConfig(sources=("masters",))
+    assert (defaults.max_ply, defaults.min_pos_games, defaults.min_move_games) == (20, 40, 15)
+    assert (defaults.our_book_max, defaults.opp_branch_max, defaults.max_nodes) == (3, 5, 3500)
+    assert defaults.min_weight == 0.002
+    assert defaults.line_max_count == 8
+
+    con = sqlite3.connect(book_db)
+    try:
+        meta = dict(con.execute("SELECT key, value FROM book_meta"))
+        # тестовая книга собрана с собственными (низкими) порогами
+        assert meta["max_ply"] == "12"
+        assert meta["min_pos_games"] == "10"
+        assert meta["min_move_games"] == "10"
+        assert float(meta["min_weight"]) == 0.0
+        assert meta["line_max_count"] == "5"
+        assert meta["truncated"] == ""
+    finally:
+        con.close()

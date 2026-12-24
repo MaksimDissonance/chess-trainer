@@ -47,10 +47,28 @@ MASTERS_URL = "https://explorer.lichess.ovh/masters"
 LICHESS_URL = "https://explorer.lichess.ovh/lichess"
 USER_AGENT = "chess-trainer-book-builder/1.0 (+local)"
 
-MAX_PLY = 22
+MAX_PLY = 20
 LINE_MAX_COUNT = 8
 LINE_TITLE_PLIES = 8
 LINE_MAX_COMMON_PREFIX = 8
+
+# Значения по умолчанию соответствуют книге из README (мастера; для Lichess пороги выше).
+DEFAULT_MIN_POS_GAMES = 40
+DEFAULT_MIN_MOVE_GAMES = 15
+DEFAULT_OUR_BOOK_MAX = 3
+DEFAULT_OPP_BRANCH_MAX = 5
+DEFAULT_MAX_NODES = 3500
+DEFAULT_MIN_WEIGHT = 0.002
+
+# Lichess Opening Explorer отдаёт рокировку как «король берёт свою ладью»
+# (e1h1/e1a1/e8h8/e8a8), а chess.js (фронтенд) понимает только стандартную
+# запись e1g1/e1c1/e8g8/e8c8. Нормализуем UCI сразу при разборе ответа Explorer.
+CASTLING_UCI = {
+    "e1h1": "e1g1",
+    "e1a1": "e1c1",
+    "e8h8": "e8g8",
+    "e8a8": "e8c8",
+}
 
 SCHEMA = """
 CREATE TABLE book_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -246,8 +264,13 @@ class Explorer:
         key = hashlib.sha1(fen.encode("utf-8")).hexdigest()[:24]
         cache_file = self.cache_dir / f"{source}_{key}.json"
         if cache_file.exists():
-            self.cache_hits += 1
-            return json.loads(cache_file.read_text(encoding="utf-8"))
+            try:
+                cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cached = None  # повреждённый файл кеша — считаем промахом и перезапросим
+            if isinstance(cached, dict):
+                self.cache_hits += 1
+                return cached
         if source == "masters":
             params = {"fen": fen, "topGames": "0", "moves": "12"}
             url = f"{MASTERS_URL}?{urllib.parse.urlencode(params)}"
@@ -298,9 +321,10 @@ class Explorer:
             if games <= 0:
                 continue
             opening = m.get("opening") or {}
+            uci = CASTLING_UCI.get(m["uci"], m["uci"])
             moves.append(
                 MoveStat(
-                    uci=m["uci"],
+                    uci=uci,
                     san=m["san"],
                     games=games,
                     white_score=(w + 0.5 * d) / games,
@@ -343,13 +367,13 @@ class Explorer:
 class BuildConfig:
     sources: tuple[str, ...]
     max_ply: int = MAX_PLY
-    min_pos_games: int = 20
-    min_move_games: int = 8
-    our_book_max: int = 4
-    opp_branch_max: int = 6
-    max_nodes: int = 4000
+    min_pos_games: int = DEFAULT_MIN_POS_GAMES
+    min_move_games: int = DEFAULT_MIN_MOVE_GAMES
+    our_book_max: int = DEFAULT_OUR_BOOK_MAX
+    opp_branch_max: int = DEFAULT_OPP_BRANCH_MAX
+    max_nodes: int = DEFAULT_MAX_NODES
     line_max_count: int = LINE_MAX_COUNT
-    min_weight: float = 2e-4
+    min_weight: float = DEFAULT_MIN_WEIGHT
 
 
 @dataclass
@@ -445,7 +469,9 @@ class BookBuilder:
                 move = chess.Move.from_uci(m.uci)
                 child_board.push(move)
                 share = m.games / kept_games if kept_games else 0.0
-                is_best = idx == 0
+                # «Главный» (лучший) ход — только на наших ходах; у соперника ходы
+                # просто упорядочены по популярности.
+                is_best = our_turn and idx == 0
                 child = Node(
                     id=id_offset + len(nodes),
                     opening=root.id,
@@ -554,15 +580,29 @@ def write_book(db_path: Path, builder: BookBuilder, meta: dict[str, str]) -> dic
     tmp = db_path.with_name(db_path.name + ".tmp")
     if tmp.exists():
         tmp.unlink()
+    # Параметры сборки всегда попадают в book_meta (даже если вызывающий их не передал).
+    cfg = builder.config
+    meta = dict(meta)
+    meta.setdefault("max_ply", str(cfg.max_ply))
+    meta.setdefault("min_pos_games", str(cfg.min_pos_games))
+    meta.setdefault("min_move_games", str(cfg.min_move_games))
+    meta.setdefault("our_book_max", str(cfg.our_book_max))
+    meta.setdefault("opp_branch_max", str(cfg.opp_branch_max))
+    meta.setdefault("max_nodes", str(cfg.max_nodes))
+    meta.setdefault("min_weight", f"{cfg.min_weight:g}")
+    meta.setdefault("line_max_count", str(cfg.line_max_count))
     con = sqlite3.connect(tmp)
     stats: dict[str, int] = {}
     try:
         con.executescript(SCHEMA)
         con.executemany("INSERT INTO book_meta VALUES (?, ?)", list(meta.items()))
         next_id = 0
+        truncated_openings: list[str] = []
         for opening_id, root in builder.roots.items():
             nodes, truncated = builder.build_opening(root, next_id)
             next_id += len(nodes)
+            if truncated:
+                truncated_openings.append(opening_id)
             lines = builder.build_lines(root, nodes)
             main_san = " ".join(lines[0]["sans"]) if lines else None
             con.execute(
@@ -634,6 +674,10 @@ def write_book(db_path: Path, builder: BookBuilder, meta: dict[str, str]) -> dic
                 f"линий {len(lines)}, обрезано={truncated}, главная: {main_san[:120] if main_san else '—'}…",
                 flush=True,
             )
+        con.execute(
+            "INSERT OR REPLACE INTO book_meta VALUES (?, ?)",
+            ("truncated", ",".join(truncated_openings)),
+        )
         con.commit()
     except Exception:
         con.close()
@@ -656,10 +700,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-ply", type=int, default=MAX_PLY)
     parser.add_argument("--min-pos-games", type=int, default=None)
     parser.add_argument("--min-move-games", type=int, default=None)
-    parser.add_argument("--our-book-max", type=int, default=4)
-    parser.add_argument("--opp-branch-max", type=int, default=6)
-    parser.add_argument("--max-nodes", type=int, default=4000)
-    parser.add_argument("--min-weight", type=float, default=2e-4)
+    parser.add_argument("--our-book-max", type=int, default=DEFAULT_OUR_BOOK_MAX)
+    parser.add_argument("--opp-branch-max", type=int, default=DEFAULT_OPP_BRANCH_MAX)
+    parser.add_argument("--max-nodes", type=int, default=DEFAULT_MAX_NODES)
+    parser.add_argument("--min-weight", type=float, default=DEFAULT_MIN_WEIGHT)
     args = parser.parse_args(argv)
 
     token = args.token or os.environ.get("LICHESS_TOKEN")
@@ -686,8 +730,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = BuildConfig(
         sources=sources,
         max_ply=args.max_ply,
-        min_pos_games=args.min_pos_games if args.min_pos_games is not None else (600 if big else 20),
-        min_move_games=args.min_move_games if args.min_move_games is not None else (250 if big else 8),
+        min_pos_games=args.min_pos_games if args.min_pos_games is not None else (600 if big else DEFAULT_MIN_POS_GAMES),
+        min_move_games=args.min_move_games if args.min_move_games is not None else (250 if big else DEFAULT_MIN_MOVE_GAMES),
         our_book_max=args.our_book_max,
         opp_branch_max=args.opp_branch_max,
         max_nodes=args.max_nodes,
@@ -714,6 +758,9 @@ def main(argv: list[str] | None = None) -> int:
         "min_move_games": str(cfg.min_move_games),
         "our_book_max": str(cfg.our_book_max),
         "opp_branch_max": str(cfg.opp_branch_max),
+        "max_nodes": str(cfg.max_nodes),
+        "min_weight": f"{cfg.min_weight:g}",
+        "line_max_count": str(cfg.line_max_count),
     }
     stats = write_book(args.db, builder, meta)
     print(

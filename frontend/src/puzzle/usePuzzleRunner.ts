@@ -39,6 +39,8 @@ export interface PuzzleRunner {
   reload: () => Promise<void>;
   handleMove: (from: string, to: string, promotion?: PromoPiece) => void;
   handleReveal: () => void;
+  /** Начать текущую задачу заново с исходной позиции (статистика раздела сохраняется). */
+  restart: () => void;
   /** Обнулить статистику раздела (решено, ошибок, серия) и очистить историю показанных задач. */
   resetStats: () => void;
 }
@@ -73,6 +75,9 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   const runIdRef = useRef(0);
   const sessionRef = useRef<SessionState | null>(null);
   const loadingRef = useRef(false);
+  // Была ли ошибка в текущей задаче (в том числе до её перезапуска): такая задача
+  // не продлевает серию, даже если после «Перезапустить задачу» она решена без новых ошибок.
+  const hadMistakeRef = useRef(false);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -113,6 +118,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
         const puzzle = await fetcher(recentRef.current.slice(-RECENT_LIMIT));
         if (runId !== runIdRef.current) return;
         recentRef.current = [...recentRef.current, puzzle.id].slice(-RECENT_LIMIT);
+        hadMistakeRef.current = false;
         setSession(startSession(puzzle));
         setLoading(false);
       } catch (error) {
@@ -146,6 +152,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       if (result.kind === 'illegal') return;
 
       if (result.kind === 'wrong') {
+        hadMistakeRef.current = true;
         setSession(result.state);
         setStats((prev) => ({ ...prev, mistakes: prev.mistakes + 1, streak: 0 }));
         clearTimer();
@@ -171,7 +178,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       setStats((prev) => ({
         ...prev,
         solved: prev.solved + 1,
-        streak: result.state.mistakes === 0 ? prev.streak + 1 : 0,
+        streak: result.state.mistakes === 0 && !hadMistakeRef.current ? prev.streak + 1 : 0,
       }));
     },
     [clearTimer],
@@ -207,6 +214,19 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     })();
   }, [clearTimer, loading, revealing]);
 
+  const restart = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current || loadingRef.current) return;
+    clearTimer();
+    // Отменяем возможный незавершённый показ решения и возвращаем задачу в начало.
+    runIdRef.current += 1;
+    setRevealing(false);
+    setRevealFrame(null);
+    const next = startSession(current.puzzle);
+    sessionRef.current = next;
+    setSession(next);
+  }, [clearTimer]);
+
   const resetStats = useCallback(() => {
     // Таймеры перехода (ответ соперника/откат ошибки) не трогаем — сбрасываем только счётчики.
     recentRef.current = [];
@@ -224,6 +244,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     reload,
     handleMove,
     handleReveal,
+    restart,
     resetStats,
   };
 }

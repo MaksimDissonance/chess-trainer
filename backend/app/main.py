@@ -1,5 +1,6 @@
 import random
 import re
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -118,6 +119,15 @@ def create_app(db_path: Path | None = None, book_path: Path | None = None) -> Fa
             return connect_book(application.state.book_path)
         except BookDBError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    def book_unavailable(exc: sqlite3.Error) -> HTTPException:
+        return HTTPException(
+            status_code=503,
+            detail=(
+                f"Книга дебютов повреждена или недоступна ({exc}). "
+                "Пересоберите: python scripts/build_opening_book.py"
+            ),
+        )
 
     @application.get("/api/health", response_model=HealthOut)
     def health() -> HealthOut:
@@ -254,8 +264,11 @@ def create_app(db_path: Path | None = None, book_path: Path | None = None) -> Fa
     @application.get("/api/theory", response_model=TheoryInfoOut)
     def theory_info() -> TheoryInfoOut:
         con = open_book()
-        with closing(con):
-            return get_theory_info(con)
+        try:
+            with closing(con):
+                return get_theory_info(con)
+        except sqlite3.Error as exc:
+            raise book_unavailable(exc) from exc
 
     @application.get("/api/theory/node", response_model=TheoryNodeOut)
     def theory_node(opening: str = "french", path: str = "") -> TheoryNodeOut:
@@ -263,11 +276,16 @@ def create_app(db_path: Path | None = None, book_path: Path | None = None) -> Fa
             raise HTTPException(status_code=422, detail=f"Неизвестный дебют: {opening}")
         normalized = _validate_book_path(path)
         con = open_book()
-        with closing(con):
-            node = get_theory_node(con, opening, normalized)
-            if node is None:
-                raise HTTPException(status_code=404, detail="Позиция не найдена в книге дебютов")
-            return node
+        try:
+            with closing(con):
+                node = get_theory_node(con, opening, normalized)
+                if node is None:
+                    raise HTTPException(
+                        status_code=404, detail="Позиция не найдена в книге дебютов"
+                    )
+                return node
+        except sqlite3.Error as exc:
+            raise book_unavailable(exc) from exc
 
     return application
 

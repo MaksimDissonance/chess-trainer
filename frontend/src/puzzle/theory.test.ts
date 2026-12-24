@@ -5,6 +5,7 @@ import {
   nextLineOf,
   nonBestNotice,
   ourColorFor,
+  parseUci,
   pickOpponentMove,
   resolveLine,
   sanSequence,
@@ -20,6 +21,21 @@ function move(partial: Partial<TheoryMove> & { uci: string; san: string }): Theo
     ...partial,
   };
 }
+
+describe('parseUci', () => {
+  it('разбирает обычные ходы и превращения', () => {
+    expect(parseUci('e2e4')).toEqual({ from: 'e2', to: 'e4' });
+    expect(parseUci('e7e8q')).toEqual({ from: 'e7', to: 'e8', promotion: 'q' });
+  });
+
+  it('нормализует рокировку из формата Explorer «король на ладью»', () => {
+    expect(parseUci('e1h1')).toEqual({ from: 'e1', to: 'g1' });
+    expect(parseUci('e1a1')).toEqual({ from: 'e1', to: 'c1' });
+    expect(parseUci('e8h8')).toEqual({ from: 'e8', to: 'g8' });
+    expect(parseUci('e8a8')).toEqual({ from: 'e8', to: 'c8' });
+    expect(parseUci('e1g1')).toEqual({ from: 'e1', to: 'g1' });
+  });
+});
 
 describe('formatShare', () => {
   it('переводит долю в проценты и обрабатывает края', () => {

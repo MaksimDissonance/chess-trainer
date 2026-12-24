@@ -1,7 +1,7 @@
 import type { Meta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
 import type { SessionState } from '../puzzle/session';
-import { buildStatus, type Stats } from '../puzzle/status';
+import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
 
 interface PuzzlePanelProps {
@@ -16,6 +16,7 @@ interface PuzzlePanelProps {
   onRange: (range: RatingRange) => void;
   onMotif: (id: string) => void;
   onNew: () => void;
+  onRestart: () => void;
   onReveal: () => void;
   onRetry: () => void;
 }
@@ -32,19 +33,19 @@ export function PuzzlePanel({
   onRange,
   onMotif,
   onNew,
+  onRestart,
   onReveal,
   onRetry,
 }: PuzzlePanelProps) {
   const status = buildStatus(session, loading, revealing, loadError);
   const selectedMotif = meta.motifs.find((m) => m.id === motif);
-  const motifDescription =
-    motif === meta.anyMotif.id
-      ? 'Задачи всех приёмов вперемешку.'
-      : (selectedMotif?.description ?? '');
+  // Для «Все приёмы» подпись не показываем (остаётся только описание выбранного приёма).
+  const motifDescription = motif === meta.anyMotif.id ? '' : (selectedMotif?.description ?? '');
 
   const phase = session?.phase;
   const isFinished = phase === 'solved' || phase === 'revealed';
   const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
+  const canRestart = canRestartPuzzle(session, loading, revealing);
   const showSolution = Boolean(session) && isFinished && (session?.solutionSan.length ?? 0) > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
@@ -115,6 +116,14 @@ export function PuzzlePanel({
         <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
           {primaryLabel}
         </button>
+        {canRestart && (
+          <button type="button" className="btn btn--restart" onClick={onRestart}>
+            <span className="btn__icon" aria-hidden="true">
+              ↻
+            </span>
+            Перезапустить задачу
+          </button>
+        )}
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>

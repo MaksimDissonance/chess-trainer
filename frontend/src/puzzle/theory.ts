@@ -8,10 +8,20 @@ export interface ParsedUci {
   promotion?: PromoPiece;
 }
 
-/** Разбирает UCI-ход («e7e8q») в объект для chess.js. */
+// Lichess Explorer может отдавать рокировку как «король берёт свою ладью»
+// (e1h1/e1a1/e8h8/e8a8); chess.js понимает только стандартную запись.
+const CASTLING_ALIASES: Record<string, string> = {
+  e1h1: 'e1g1',
+  e1a1: 'e1c1',
+  e8h8: 'e8g8',
+  e8a8: 'e8c8',
+};
+
+/** Разбирает UCI-ход («e7e8q») в объект для chess.js (рокировки нормализуются). */
 export function parseUci(uci: string): ParsedUci {
-  const move: ParsedUci = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
-  if (uci.length > 4) move.promotion = uci[4] as PromoPiece;
+  const normalized = CASTLING_ALIASES[uci] ?? uci;
+  const move: ParsedUci = { from: normalized.slice(0, 2), to: normalized.slice(2, 4) };
+  if (normalized.length > 4) move.promotion = normalized[4] as PromoPiece;
   return move;
 }
 

@@ -237,9 +237,21 @@ def test_real_theory_book(real_client):
 
         for line in opening["lines"]:
             assert line["moves"] and len(line["moves"]) == len(line["san"])
+            board = chess.Board(opening["rootFen"])
             path: list[str] = []
             node = None
             for i, uci in enumerate(line["moves"]):
+                # каждый UCI линии — стандартный (как в chess.js) и легальный ход обычных шахмат:
+                # рокировки записаны e1g1/e1c1/e8g8/e8c8, а не «король на ладью»
+                move = chess.Move.from_uci(uci)
+                assert move in board.legal_moves, f"нелегальный ход линии {opening_id}/{line['id']}: {i} {uci}"
+                assert board.uci(move) == uci, (
+                    f"UCI {uci} не в стандартной записи (chess.js): {opening_id}/{line['id']} #{i}"
+                )
+                assert board.san(move) == line["san"][i], (
+                    f"SAN не совпал для {uci}: {opening_id}/{line['id']} #{i}"
+                )
+                board.push(move)
                 node_response = real_client.get(
                     "/api/theory/node", params={"opening": opening_id, "path": " ".join(path)}
                 )
@@ -249,8 +261,13 @@ def test_real_theory_book(real_client):
                 assert node["ourTurn"] is (i % 2 == 0), (opening_id, line["id"], i)
                 legal = [m for m in node["moves"] if m["uci"] == uci]
                 assert legal, f"хода {uci} нет в книге на пути {path}"
+                assert all(
+                    m["uci"] not in ("e1h1", "e1a1", "e8h8", "e8a8") for m in node["moves"]
+                ), "рокировка в нестандартной записи (король на ладью)"
                 if node["ourTurn"]:
                     assert legal[0]["isBest"] is True, f"в линии наш ход {uci} не главный"
+                else:
+                    assert all(m["isBest"] is False for m in node["moves"]), "у ходов соперника не должно быть isBest"
                 assert sum(m["weight"] for m in node["moves"]) == pytest.approx(1.0, abs=1e-3)
                 assert all(0.0 <= m["frequency"] <= 1.0 for m in node["moves"])
                 path.append(uci)

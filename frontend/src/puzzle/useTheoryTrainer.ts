@@ -546,7 +546,11 @@ export function useTheoryTrainer(): TheoryTrainer {
     const cur = runRef.current;
     if (cur.phase !== 'error') return;
     const opening = findOpening(cur.openingId);
-    if (!opening) return;
+    if (!opening) {
+      // Книга пуста или в ней нет нужного дебюта — перезапрашиваем оглавление.
+      void loadInfo();
+      return;
+    }
     if (cur.mode === 'lines') {
       startLine(opening, cur.lineId, cur.hintOpen);
       return;

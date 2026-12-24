@@ -32,8 +32,19 @@ def connect_book(book_path: Path) -> sqlite3.Connection:
             f"Книга дебютов не найдена: {book_path}. Запустите: python scripts/build_opening_book.py"
         )
     uri = f"{book_path.resolve().as_uri()}?mode=ro"
-    con = sqlite3.connect(uri, uri=True)
-    con.row_factory = sqlite3.Row
+    con: sqlite3.Connection | None = None
+    try:
+        con = sqlite3.connect(uri, uri=True)
+        con.row_factory = sqlite3.Row
+        # Файл может существовать, но быть повреждённым или не являться книгой дебютов.
+        con.execute("SELECT key, value FROM book_meta LIMIT 1").fetchall()
+    except sqlite3.Error as exc:
+        if con is not None:
+            con.close()
+        raise BookDBError(
+            f"Файл книги дебютов повреждён или не является книгой: {book_path}. "
+            "Пересоберите: python scripts/build_opening_book.py"
+        ) from exc
     return con
 
 

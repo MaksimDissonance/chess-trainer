@@ -186,13 +186,14 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
   );
 
   if (!info || !opening) {
+    const errorText = infoError ?? run.loadError;
     return (
       <section className="panel panel--theory" aria-label="Теория дебютов">
         {header}
-        {infoError ? (
+        {errorText ? (
           <>
             <div className="error-box" role="alert">
-              <span>{infoError}</span>
+              <span>{errorText}</span>
             </div>
             <div className="panel__actions">
               <button type="button" className="btn btn--primary" onClick={trainer.retry}>
@@ -256,7 +257,7 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
           <div className="theory-done-note">
             {run.outcome === 'line-done'
               ? `Линия пройдена за ${run.step} полуходов.`
-              : 'Партия вышла из дебюта по теории — соперник отклонился или линия закончилась.'}
+              : 'Партия вышла из дебюта по теории — книга ходов в этой ветке закончилась.'}
           </div>
         )}
       </div>

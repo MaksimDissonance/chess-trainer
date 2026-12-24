@@ -77,7 +77,7 @@ export function SettingsPanel({
         {confirm === 'stats' ? (
           <div className="confirm-row" role="group" aria-label="Подтверждение сброса статистики">
             <span className="confirm-row__text">
-              Обнулить решённые задачи, ошибки, серии и прогресс теории в обоих разделах?
+              Обнулить решённые задачи, ошибки, серии и прогресс теории во всех разделах?
             </span>
             <button
               type="button"
@@ -112,7 +112,9 @@ export function SettingsPanel({
         </p>
         {confirm === 'prefs' ? (
           <div className="confirm-row" role="group" aria-label="Подтверждение сброса настроек">
-            <span className="confirm-row__text">Сбросить выбранные фильтры и диапазоны рейтинга?</span>
+            <span className="confirm-row__text">
+              Сбросить выбранные фильтры, диапазоны рейтинга и настройки тренажёра теории?
+            </span>
             <button
               type="button"
               className="btn btn--danger"
