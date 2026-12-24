@@ -82,8 +82,14 @@ def _assert_valid(payload, db_path, opening_id, situation_id, difficulty):
 def test_openings_meta_lists_theory_and_situations(opening_client):
     response = opening_client.get("/api/openings")
     assert response.status_code == 200
-    openings = response.json()["openings"]
-    assert [o["id"] for o in openings] == [o.id for o in OPENINGS]
+    payload = response.json()
+    assert [o["id"] for o in payload["openings"]] == [o.id for o in OPENINGS]
+    assert payload["difficulties"] == [
+        {"id": "easy", "title": "Лёгкая", "min": 600, "max": 1299},
+        {"id": "medium", "title": "Средняя", "min": 1300, "max": 1899},
+        {"id": "hard", "title": "Сложная", "min": 1900, "max": 3299},
+    ]
+    openings = payload["openings"]
 
     for opening_payload, opening in zip(openings, OPENINGS, strict=True):
         assert opening_payload["title"] == opening.title

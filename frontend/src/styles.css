@@ -652,6 +652,184 @@ button {
   text-transform: uppercase;
 }
 
+/* ---------- Дебюты ---------- */
+
+.opening-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.opening-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.opening-card:hover {
+  background: var(--surface-hover);
+}
+
+.opening-card--active,
+.opening-card--active:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.opening-card__title {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.opening-card__meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.theory {
+  border-radius: 8px;
+  background: var(--inset-bg);
+}
+
+.theory__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--accent-text);
+  font-size: 13.5px;
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+}
+
+.theory__summary::-webkit-details-marker {
+  display: none;
+}
+
+.theory__summary::after {
+  content: '▸';
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.theory[open] .theory__summary::after {
+  transform: rotate(90deg);
+}
+
+.theory__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+
+.theory__text {
+  margin: 0;
+  color: #d6d4d1;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.theory__subtitle {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.theory__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: #d6d4d1;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.theory__list--lines {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.panel--openings {
+  gap: 12px;
+}
+
+.situations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-hover) transparent;
+}
+
+.situation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  color: #e2e0dd;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.situation:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.situation--active,
+.situation--active:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.situation__title {
+  min-width: 0;
+}
+
+.situation__count {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.situation--active .situation__count {
+  color: var(--accent-text);
+}
+
 /* ---------- Адаптив ---------- */
 
 @media (max-width: 1080px) {

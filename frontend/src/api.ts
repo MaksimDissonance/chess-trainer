@@ -35,6 +35,35 @@ export interface Puzzle {
   difficulty: string;
   sideToMove: PlayerColor;
   gameUrl: string | null;
+  // Поля дебютного раздела (есть только у задач из /api/openings/next)
+  openingId?: string;
+  openingTitle?: string;
+  situationId?: string;
+  situationTitle?: string;
+}
+
+export interface SituationInfo {
+  id: string;
+  title: string;
+  description: string;
+  count: number;
+  counts: Record<string, number>;
+}
+
+export interface OpeningInfo {
+  id: string;
+  title: string;
+  eco: string;
+  moves: string;
+  summary: string;
+  ideas: string[];
+  lines: string[];
+  situations: SituationInfo[];
+}
+
+export interface OpeningsMeta {
+  openings: OpeningInfo[];
+  difficulties: Difficulty[];
 }
 
 /** Переводит ошибку загрузки в понятное русское сообщение для панели/экрана ошибки. */
@@ -84,6 +113,29 @@ export async function fetchNextPuzzle(params: {
     exclude: params.exclude.join(','),
   });
   const response = await fetch(`/api/puzzles/next?${query.toString()}`);
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as Puzzle;
+}
+
+export async function fetchOpenings(): Promise<OpeningsMeta> {
+  const response = await fetch('/api/openings');
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as OpeningsMeta;
+}
+
+export async function fetchNextOpeningPuzzle(params: {
+  opening: string;
+  situation: string;
+  difficulty: string;
+  exclude: string[];
+}): Promise<Puzzle> {
+  const query = new URLSearchParams({
+    opening: params.opening,
+    situation: params.situation,
+    difficulty: params.difficulty,
+    exclude: params.exclude.join(','),
+  });
+  const response = await fetch(`/api/openings/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as Puzzle;
 }

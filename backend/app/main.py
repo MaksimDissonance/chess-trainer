@@ -129,7 +129,13 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                         situations=situations,
                     )
                 )
-        return OpeningsOut(openings=result)
+        return OpeningsOut(
+            openings=result,
+            difficulties=[
+                DifficultyOut(id=d.id, title=d.title, min=d.min_rating, max=d.max_rating)
+                for d in DIFFICULTIES
+            ],
+        )
 
     @application.get("/api/openings/next", response_model=OpeningPuzzleOut)
     def next_opening_puzzle(

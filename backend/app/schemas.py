@@ -68,6 +68,7 @@ class OpeningOut(ApiModel):
 
 class OpeningsOut(ApiModel):
     openings: list[OpeningOut]
+    difficulties: list[DifficultyOut]
 
 
 class OpeningPuzzleOut(PuzzleOut):

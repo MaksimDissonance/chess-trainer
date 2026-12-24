@@ -305,6 +305,133 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
   log('подсказки как в видео: слон f1 — 5 точек, кольцо на g2');
 
+  // 9. Раздел «Дебюты»: теория, типовые ситуации, своя лента задач и статистика.
+  const openingsMetaResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/openings') &&
+      !response.url().includes('/next') &&
+      response.status() === 200,
+  );
+  const firstOpeningPuzzleResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/openings/next') && response.status() === 200,
+  );
+  await page.getByRole('button', { name: 'Дебюты', exact: true }).click();
+  const openingsMeta = await (await openingsMetaResponse).json();
+  const openingPuzzle = await (await firstOpeningPuzzleResponse).json();
+  assert(
+    openingsMeta.openings.map((o) => o.id).join(',') === 'french,london',
+    'в /api/openings должны быть французская защита и лондонская система',
+  );
+  assert(
+    openingPuzzle.openingId === 'french' && openingPuzzle.situationId === 'all',
+    'первая дебютная задача не из французской защиты',
+  );
+  await page.locator('.panel--openings .status-card--player').waitFor({ timeout: 8000 });
+  assert((await page.locator('.topbar__title').innerText()).trim() === 'Дебюты', 'заголовок не «Дебюты»');
+  assert(
+    (await page.locator('.situation').count()) === openingsMeta.openings[0].situations.length,
+    'список ситуаций французской защиты не совпал',
+  );
+  log(
+    `дебюты: ${openingsMeta.openings.length} дебюта, французская — ${openingsMeta.openings[0].situations.length} ситуаций, задача ${openingPuzzle.id}`,
+  );
+
+  // теория раскрывается и содержит варианты
+  await page.locator('.theory__summary').click();
+  await page.locator('.theory__list--lines li').first().waitFor({ state: 'visible', timeout: 3000 });
+  assert((await page.locator('.theory__list--lines li').count()) >= 5, 'в теории мало основных вариантов');
+  await page.locator('.theory__summary').click();
+
+  // переключаемся на лондонскую систему
+  const londonResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/openings/next') &&
+      response.url().includes('opening=london') &&
+      response.status() === 200,
+  );
+  await page.getByRole('button', { name: /Лондонская система/ }).click();
+  const londonPuzzle = await (await londonResponse).json();
+  assert(londonPuzzle.openingId === 'london', 'вернулась задача не из лондонской системы');
+  const londonOpening = openingsMeta.openings.find((o) => o.id === 'london');
+  await page.waitForFunction(
+    (count) =>
+      document.querySelectorAll('.situation').length === count &&
+      Array.from(document.querySelectorAll('.panel--openings .badge')).some(
+        (b) => b.textContent?.trim() === 'Лондонская система',
+      ) &&
+      document.querySelector('.panel--openings .status-card--player') !== null,
+    londonOpening.situations.length,
+    { timeout: 8000 },
+  );
+  log(`лондонская система: ${londonOpening.situations.length} ситуаций, задача ${londonPuzzle.id}`);
+
+  // ситуация «Атака на короля» и её решение
+  const attackResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/openings/next') &&
+      response.url().includes('situation=attack') &&
+      response.status() === 200,
+  );
+  await page.locator('.situation', { hasText: 'Атака на короля' }).click();
+  const attackPuzzle = await (await attackResponse).json();
+  assert(
+    attackPuzzle.openingId === 'london' && attackPuzzle.situationId === 'attack',
+    'не загрузилась ситуация «Атака на короля»',
+  );
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.panel--openings .status-card--player') !== null &&
+      Array.from(document.querySelectorAll('.panel--openings .badge')).some(
+        (b) => b.textContent?.trim() === 'Атака на короля',
+      ),
+    null,
+    { timeout: 8000 },
+  );
+  const openingPlayerMoves = attackPuzzle.moves.filter((_, index) => index % 2 === 0);
+  for (let i = 0; i < openingPlayerMoves.length; i += 1) {
+    const uci = openingPlayerMoves[i];
+    const from = uci.slice(0, 2);
+    const to = uci.slice(2, 4);
+    const promotion = uci[4];
+    await clickSquare(from);
+    await clickSquare(to);
+    if (promotion) {
+      await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: ROLE_LABELS[promotion], exact: true }).click();
+    }
+    if (i < openingPlayerMoves.length - 1) {
+      await page.locator('.panel--openings .status-card--loading').waitFor({ timeout: 3000 });
+      await page.waitForFunction(
+        () =>
+          (document.querySelector('.panel--openings .status-text')?.textContent ?? '').includes(
+            'Продолжайте',
+          ),
+        null,
+        { timeout: 5000 },
+      );
+    } else {
+      await page.locator('.panel--openings .status-card--solved').waitFor({ timeout: 5000 });
+    }
+  }
+  let openingStats = await statValues();
+  assert(
+    openingStats.join('/') === '1/0/1',
+    `статистика дебютов после решения: ${openingStats.join('/')} (ожидалось 1/0/1)`,
+  );
+  log(`ситуация «Атака на короля»: задача ${attackPuzzle.id}, решение ${(await page.locator('.solution-line').innerText()).trim()}, статистика ${openingStats.join('/')}`);
+
+  // возвращаемся в «Задачи» — тактическая лента и её статистика сохранились отдельно
+  await page.getByRole('button', { name: 'Задачи', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.topbar__title')?.textContent?.trim() === 'Решать задачи',
+    null,
+    { timeout: 5000 },
+  );
+  assert((await page.locator('.badge--accent').innerText()).trim() === 'Вилка', 'тактическая лента потерялась при возврате');
+  stats = await statValues();
+  assert(stats.join('/') === '3/2/1', `статистика тактики изменилась после дебютов: ${stats.join('/')}`);
+  log('возврат в «Задачи»: тактическая лента и статистика 3/2/1 на месте');
+
   assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')}`);
   log('E2E SMOKE: OK');
 } catch (error) {

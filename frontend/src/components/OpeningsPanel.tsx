@@ -1,0 +1,193 @@
+import type { OpeningsMeta } from '../api';
+import type { SessionState } from '../puzzle/session';
+import { buildStatus, type Stats } from '../puzzle/status';
+
+interface OpeningsPanelProps {
+  meta: OpeningsMeta;
+  openingId: string;
+  situationId: string;
+  difficulty: string;
+  session: SessionState | null;
+  loading: boolean;
+  revealing: boolean;
+  loadError: string | null;
+  stats: Stats;
+  onOpening: (id: string) => void;
+  onSituation: (id: string) => void;
+  onDifficulty: (id: string) => void;
+  onNew: () => void;
+  onReveal: () => void;
+  onRetry: () => void;
+}
+
+export function OpeningsPanel({
+  meta,
+  openingId,
+  situationId,
+  difficulty,
+  session,
+  loading,
+  revealing,
+  loadError,
+  stats,
+  onOpening,
+  onSituation,
+  onDifficulty,
+  onNew,
+  onReveal,
+  onRetry,
+}: OpeningsPanelProps) {
+  const opening = meta.openings.find((o) => o.id === openingId) ?? meta.openings[0];
+  const situation =
+    opening?.situations.find((s) => s.id === situationId) ?? opening?.situations[0];
+  const status = buildStatus(session, loading, revealing, loadError);
+
+  const phase = session?.phase;
+  const isFinished = phase === 'solved' || phase === 'revealed';
+  const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
+  const showSolution = session !== null && isFinished && session.solutionSan.length > 0;
+  const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
+  const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
+
+  if (!opening || !situation) return null;
+
+  return (
+    <section className="panel panel--openings" aria-label="Дебюты">
+      <h2 className="panel__title">
+        <span aria-hidden="true">📖</span> Дебюты
+      </h2>
+
+      <div className="field">
+        <div className="field__label">Дебют</div>
+        <div className="opening-switch" role="group" aria-label="Дебют">
+          {meta.openings.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`opening-card${item.id === opening.id ? ' opening-card--active' : ''}`}
+              aria-pressed={item.id === opening.id}
+              onClick={() => onOpening(item.id)}
+            >
+              <span className="opening-card__title">{item.title}</span>
+              <span className="opening-card__meta">
+                {item.moves} · {item.eco}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <details className="theory">
+        <summary className="theory__summary">Теория: идеи и основные варианты</summary>
+        <div className="theory__body">
+          <p className="theory__text">{opening.summary}</p>
+          <div className="theory__subtitle">Ключевые идеи</div>
+          <ul className="theory__list">
+            {opening.ideas.map((idea, index) => (
+              <li key={index}>{idea}</li>
+            ))}
+          </ul>
+          <div className="theory__subtitle">Основные варианты</div>
+          <ul className="theory__list theory__list--lines">
+            {opening.lines.map((line, index) => (
+              <li key={index}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      </details>
+
+      <div className="field">
+        <div className="field__label">Типовые ситуации</div>
+        <div className="situations" role="group" aria-label="Типовые ситуации">
+          {opening.situations.map((item) => {
+            const count = item.counts[difficulty] ?? item.count;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={`Всего задач: ${item.count.toLocaleString('ru-RU')}`}
+                className={`situation${item.id === situation.id ? ' situation--active' : ''}`}
+                aria-pressed={item.id === situation.id}
+                onClick={() => onSituation(item.id)}
+              >
+                <span className="situation__title">{item.title}</span>
+                <span className="situation__count">{count.toLocaleString('ru-RU')}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="motif-desc">{situation.description}</p>
+      </div>
+
+      <div className="field">
+        <div className="field__label">Сложность</div>
+        <div className="segmented" role="group" aria-label="Сложность">
+          {meta.difficulties.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`segmented__btn${item.id === difficulty ? ' segmented__btn--active' : ''}`}
+              aria-pressed={item.id === difficulty}
+              onClick={() => onDifficulty(item.id)}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loadError && (
+        <div className="error-box" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="link-btn" onClick={onRetry}>
+            Повторить
+          </button>
+        </div>
+      )}
+
+      <div
+        className={`status-card status-card--${status.tone}${loading || revealing ? ' status-card--dim' : ''}`}
+        aria-live="polite"
+      >
+        {session && (
+          <div className="puzzle-meta">
+            <span className="badge badge--accent">
+              {session.puzzle.openingTitle ?? opening.title}
+            </span>
+            <span className="badge">{session.puzzle.situationTitle ?? situation.title}</span>
+            <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
+            <span className="badge">Ход {sideLabel}</span>
+          </div>
+        )}
+        <div className="status-text">{status.title}</div>
+        {showSolution && session && (
+          <div className="solution-line">{session.solutionSan.join(' ')}</div>
+        )}
+      </div>
+
+      <div className="panel__actions">
+        <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
+          {primaryLabel}
+        </button>
+        <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
+          Показать решение
+        </button>
+      </div>
+
+      <div className="stats" aria-label="Статистика сессии">
+        <div className="stat">
+          <div className="stat__value">{stats.solved}</div>
+          <div className="stat__label">Решено</div>
+        </div>
+        <div className="stat">
+          <div className="stat__value">{stats.mistakes}</div>
+          <div className="stat__label">Ошибок</div>
+        </div>
+        <div className="stat stat--streak">
+          <div className="stat__value">{stats.streak}</div>
+          <div className="stat__label">Серия</div>
+        </div>
+      </div>
+    </section>
+  );
+}

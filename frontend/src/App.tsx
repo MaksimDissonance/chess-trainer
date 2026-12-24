@@ -1,26 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { describeError, fetchMeta, fetchNextPuzzle, type Meta } from './api';
-import { Board } from './components/Board';
-import { PuzzlePanel, type Stats } from './components/PuzzlePanel';
-import { Sidebar } from './components/Sidebar';
 import {
-  applyOpponentReply,
-  applyPlayerMove,
-  finishWrong,
-  revealSolution,
-  startSession,
-  type PromoPiece,
-  type RevealFrame,
-  type SessionState,
-} from './puzzle/session';
+  describeError,
+  fetchMeta,
+  fetchNextOpeningPuzzle,
+  fetchNextPuzzle,
+  fetchOpenings,
+  type Meta,
+  type OpeningsMeta,
+} from './api';
+import { Board } from './components/Board';
+import { OpeningsPanel } from './components/OpeningsPanel';
+import { PuzzlePanel } from './components/PuzzlePanel';
+import { Sidebar, type AppMode } from './components/Sidebar';
+import { usePuzzleRunner } from './puzzle/usePuzzleRunner';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const STORAGE_MODE = 'trainer.mode';
 const STORAGE_DIFFICULTY = 'trainer.difficulty';
 const STORAGE_MOTIF = 'trainer.motif';
-const OPPONENT_DELAY_MS = 400;
-const WRONG_DELAY_MS = 600;
-const REVEAL_STEP_MS = 600;
-const RECENT_LIMIT = 20;
+const STORAGE_OPENING = 'trainer.opening';
+const STORAGE_SITUATION = 'trainer.situation';
+const STORAGE_OPENING_DIFFICULTY = 'trainer.openingDifficulty';
 
 function readSetting(key: string, fallback: string): string {
   try {
@@ -38,80 +38,42 @@ function writeSetting(key: string, value: string): void {
   }
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-}
-
 export default function App() {
+  const [mode, setMode] = useState<AppMode>(() =>
+    readSetting(STORAGE_MODE, 'tactics') === 'openings' ? 'openings' : 'tactics',
+  );
+
+  // --- Раздел «Задачи» (тактика) ---
   const [meta, setMeta] = useState<Meta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<string>(() => readSetting(STORAGE_DIFFICULTY, 'medium'));
   const [motif, setMotif] = useState<string>(() => readSetting(STORAGE_MOTIF, 'any'));
-  const [session, setSession] = useState<SessionState | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [revealing, setRevealing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [stats, setStats] = useState<Stats>({ solved: 0, mistakes: 0, streak: 0 });
-  const [revealFrame, setRevealFrame] = useState<RevealFrame | null>(null);
+  const bootedTacticsRef = useRef(false);
+  const tactics = usePuzzleRunner();
+  const { loadWith: loadTacticsWith, reload: reloadTactics } = tactics;
 
-  const recentRef = useRef<string[]>([]);
-  const timerRef = useRef<number | null>(null);
-  const runIdRef = useRef(0);
-  const sessionRef = useRef<SessionState | null>(null);
-  const loadingRef = useRef(false);
-  const bootedRef = useRef(false);
+  // --- Раздел «Дебюты» ---
+  const [openings, setOpenings] = useState<OpeningsMeta | null>(null);
+  const [openingsError, setOpeningsError] = useState<string | null>(null);
+  const openingsRequestedRef = useRef(false);
+  const [openingId, setOpeningId] = useState<string>(() => readSetting(STORAGE_OPENING, 'french'));
+  const [situationId, setSituationId] = useState<string>(() => readSetting(STORAGE_SITUATION, 'all'));
+  const [openingDifficulty, setOpeningDifficulty] = useState<string>(() =>
+    readSetting(STORAGE_OPENING_DIFFICULTY, 'medium'),
+  );
+  const openingRunner = usePuzzleRunner();
+  const { loadWith: loadOpeningWith, reload: reloadOpening } = openingRunner;
 
-  useEffect(() => {
-    sessionRef.current = session;
-  }, [session]);
-
-  useEffect(() => {
-    loadingRef.current = loading;
-  }, [loading]);
-
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const loadPuzzle = useCallback(
-    async (nextDifficulty: string, nextMotif: string) => {
-      const runId = ++runIdRef.current;
-      clearTimer();
-      setRevealFrame(null);
-      setRevealing(false);
-
-      const current = sessionRef.current;
-      if (current && current.phase !== 'solved' && current.phase !== 'revealed') {
-        setStats((prev) => (prev.streak === 0 ? prev : { ...prev, streak: 0 }));
-      }
-
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const puzzle = await fetchNextPuzzle({
-          difficulty: nextDifficulty,
-          motif: nextMotif,
-          exclude: recentRef.current.slice(-RECENT_LIMIT),
-        });
-        if (runId !== runIdRef.current) return;
-        recentRef.current = [...recentRef.current, puzzle.id].slice(-RECENT_LIMIT);
-        setSession(startSession(puzzle));
-        setLoading(false);
-      } catch (error) {
-        if (runId !== runIdRef.current) return;
-        setLoadError(describeError(error, 'Не удалось загрузить задачу'));
-        setLoading(false);
-      }
+  const loadTactics = useCallback(
+    (nextDifficulty: string, nextMotif: string) => {
+      void loadTacticsWith((exclude) =>
+        fetchNextPuzzle({ difficulty: nextDifficulty, motif: nextMotif, exclude }),
+      );
     },
-    [clearTimer],
+    [loadTacticsWith],
   );
 
-  const boot = useCallback(async () => {
+  const bootTactics = useCallback(async () => {
     setMetaError(null);
     try {
       const metaData = await fetchMeta();
@@ -125,156 +87,210 @@ export default function App() {
           : 'any';
       setDifficulty(validDifficulty);
       setMotif(validMotif);
-      void loadPuzzle(validDifficulty, validMotif);
+      loadTactics(validDifficulty, validMotif);
     } catch (error) {
       setMetaError(describeError(error, 'Не удалось загрузить настройки тренажёра'));
     }
-  }, [difficulty, motif, loadPuzzle]);
+  }, [difficulty, motif, loadTactics]);
 
   useEffect(() => {
-    if (bootedRef.current) return;
-    bootedRef.current = true;
-    void boot();
+    if (bootedTacticsRef.current) return;
+    bootedTacticsRef.current = true;
+    void bootTactics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(
-    () => () => {
-      runIdRef.current += 1;
-      clearTimer();
-    },
-    [clearTimer],
-  );
-
-  const handleMove = useCallback(
-    (from: string, to: string, promotion?: PromoPiece) => {
-      const current = sessionRef.current;
-      if (!current || current.phase !== 'player' || loadingRef.current) return;
-
-      const result = applyPlayerMove(current, { from, to, promotion });
-      if (result.kind === 'illegal') return;
-
-      if (result.kind === 'wrong') {
-        setSession(result.state);
-        setStats((prev) => ({ ...prev, mistakes: prev.mistakes + 1, streak: 0 }));
-        clearTimer();
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setSession((prev) => (prev && prev.phase === 'wrong' ? finishWrong(prev) : prev));
-        }, WRONG_DELAY_MS);
-        return;
-      }
-
-      setSession(result.state);
-
-      if (result.kind === 'correct') {
-        clearTimer();
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setSession((prev) => (prev && prev.phase === 'opponent' ? applyOpponentReply(prev) : prev));
-        }, OPPONENT_DELAY_MS);
-        return;
-      }
-
-      // solved
-      setStats((prev) => ({
-        ...prev,
-        solved: prev.solved + 1,
-        streak: result.state.mistakes === 0 ? prev.streak + 1 : 0,
-      }));
-    },
-    [clearTimer],
-  );
-
-  const handleReveal = useCallback(() => {
-    const current = sessionRef.current;
-    if (!current || loadingRef.current || loading || revealing) return;
-    if (current.phase !== 'player' && current.phase !== 'wrong') return;
-
-    clearTimer();
-    const runId = ++runIdRef.current;
-    const { state: revealed, frames } = revealSolution(current);
-    setStats((prev) => (prev.streak === 0 ? prev : { ...prev, streak: 0 }));
-
-    if (frames.length === 0) {
-      setSession(revealed);
-      return;
+  const fetchOpeningsData = useCallback(async () => {
+    openingsRequestedRef.current = true;
+    setOpeningsError(null);
+    try {
+      const data = await fetchOpenings();
+      setOpenings(data);
+      const opening = data.openings.find((o) => o.id === openingId) ?? data.openings[0];
+      const situation =
+        opening?.situations.find((s) => s.id === situationId) ?? opening?.situations[0];
+      const validDifficulty = data.difficulties.some((d) => d.id === openingDifficulty)
+        ? openingDifficulty
+        : (data.difficulties.find((d) => d.id === 'medium')?.id ?? 'medium');
+      if (!opening || !situation) return;
+      setOpeningId(opening.id);
+      setSituationId(situation.id);
+      setOpeningDifficulty(validDifficulty);
+      writeSetting(STORAGE_OPENING, opening.id);
+      writeSetting(STORAGE_SITUATION, situation.id);
+      writeSetting(STORAGE_OPENING_DIFFICULTY, validDifficulty);
+      void loadOpeningWith((exclude) =>
+        fetchNextOpeningPuzzle({
+          opening: opening.id,
+          situation: situation.id,
+          difficulty: validDifficulty,
+          exclude,
+        }),
+      );
+    } catch (error) {
+      setOpeningsError(describeError(error, 'Не удалось загрузить дебюты'));
     }
+  }, [openingId, situationId, openingDifficulty, loadOpeningWith]);
 
-    setRevealing(true);
-    void (async () => {
-      for (const frame of frames) {
-        await delay(REVEAL_STEP_MS);
-        if (runIdRef.current !== runId) return;
-        setRevealFrame(frame);
-      }
-      await delay(REVEAL_STEP_MS);
-      if (runIdRef.current !== runId) return;
-      setSession(revealed);
-      setRevealFrame(null);
-      setRevealing(false);
-    })();
-  }, [clearTimer, loading, revealing]);
+  useEffect(() => {
+    if (mode !== 'openings' || openings !== null || openingsRequestedRef.current) return undefined;
+    // Запускаем загрузку из таймера, чтобы не менять состояние синхронно внутри эффекта.
+    const timer = window.setTimeout(() => {
+      void fetchOpeningsData();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [mode, openings, fetchOpeningsData]);
+
+  const handleSelectMode = useCallback((next: AppMode) => {
+    setMode(next);
+    writeSetting(STORAGE_MODE, next);
+  }, []);
 
   const handleDifficulty = useCallback(
     (id: string) => {
       setDifficulty(id);
       writeSetting(STORAGE_DIFFICULTY, id);
-      void loadPuzzle(id, motif);
+      loadTactics(id, motif);
     },
-    [loadPuzzle, motif],
+    [loadTactics, motif],
   );
 
   const handleMotif = useCallback(
     (id: string) => {
       setMotif(id);
       writeSetting(STORAGE_MOTIF, id);
-      void loadPuzzle(difficulty, id);
+      loadTactics(difficulty, id);
     },
-    [loadPuzzle, difficulty],
+    [loadTactics, difficulty],
   );
 
-  const handleNew = useCallback(() => {
-    void loadPuzzle(difficulty, motif);
-  }, [loadPuzzle, difficulty, motif]);
+  const handleTacticsNew = useCallback(() => {
+    void reloadTactics();
+  }, [reloadTactics]);
 
-  const handleRetry = useCallback(() => {
+  const handleTacticsRetry = useCallback(() => {
     if (!meta) {
-      void boot();
+      void bootTactics();
       return;
     }
-    void loadPuzzle(difficulty, motif);
-  }, [meta, boot, loadPuzzle, difficulty, motif]);
+    void reloadTactics();
+  }, [meta, bootTactics, reloadTactics]);
 
-  const orientation = session?.playerColor ?? 'white';
-  const boardFen = revealFrame?.fen ?? session?.fen ?? START_FEN;
-  const boardLastMove = revealFrame ? revealFrame.lastMove : (session?.lastMove ?? null);
+  const handleOpening = useCallback(
+    (nextOpeningId: string) => {
+      if (!openings) return;
+      const opening = openings.openings.find((o) => o.id === nextOpeningId);
+      if (!opening) return;
+      const situation = opening.situations[0];
+      if (!situation) return;
+      setOpeningId(opening.id);
+      setSituationId(situation.id);
+      writeSetting(STORAGE_OPENING, opening.id);
+      writeSetting(STORAGE_SITUATION, situation.id);
+      void loadOpeningWith((exclude) =>
+        fetchNextOpeningPuzzle({
+          opening: opening.id,
+          situation: situation.id,
+          difficulty: openingDifficulty,
+          exclude,
+        }),
+      );
+    },
+    [openings, openingDifficulty, loadOpeningWith],
+  );
+
+  const handleSituation = useCallback(
+    (nextSituationId: string) => {
+      setSituationId(nextSituationId);
+      writeSetting(STORAGE_SITUATION, nextSituationId);
+      void loadOpeningWith((exclude) =>
+        fetchNextOpeningPuzzle({
+          opening: openingId,
+          situation: nextSituationId,
+          difficulty: openingDifficulty,
+          exclude,
+        }),
+      );
+    },
+    [openingId, openingDifficulty, loadOpeningWith],
+  );
+
+  const handleOpeningDifficulty = useCallback(
+    (nextDifficulty: string) => {
+      setOpeningDifficulty(nextDifficulty);
+      writeSetting(STORAGE_OPENING_DIFFICULTY, nextDifficulty);
+      void loadOpeningWith((exclude) =>
+        fetchNextOpeningPuzzle({
+          opening: openingId,
+          situation: situationId,
+          difficulty: nextDifficulty,
+          exclude,
+        }),
+      );
+    },
+    [openingId, situationId, loadOpeningWith],
+  );
+
+  const handleOpeningsNew = useCallback(() => {
+    if (!openings) {
+      if (!openingsRequestedRef.current) void fetchOpeningsData();
+      return;
+    }
+    void reloadOpening();
+  }, [openings, reloadOpening, fetchOpeningsData]);
+
+  const handleOpeningsRetry = useCallback(() => {
+    if (!openings) {
+      openingsRequestedRef.current = false;
+      void fetchOpeningsData();
+      return;
+    }
+    void reloadOpening();
+  }, [openings, fetchOpeningsData, reloadOpening]);
+
+  const activeRunner = mode === 'tactics' ? tactics : openingRunner;
+  const activeSession = activeRunner.session;
+  const orientation = activeSession?.playerColor ?? 'white';
+  const boardFen = activeRunner.revealFrame?.fen ?? activeSession?.fen ?? START_FEN;
+  const boardLastMove = activeRunner.revealFrame
+    ? activeRunner.revealFrame.lastMove
+    : (activeSession?.lastMove ?? null);
   const movableColor =
-    session && session.phase === 'player' && !revealFrame && !loading && !revealing
-      ? session.playerColor
+    activeSession &&
+    activeSession.phase === 'player' &&
+    !activeRunner.revealFrame &&
+    !activeRunner.loading &&
+    !activeRunner.revealing
+      ? activeSession.playerColor
       : undefined;
+
+  const fatalError = mode === 'tactics' ? metaError : null;
+  const subtitle =
+    mode === 'tactics'
+      ? `Тактика · база Lichess${meta ? ` · ${meta.motifs.length} приёмов` : ''}`
+      : 'Французская защита и лондонская система · теория и типовые задачи';
 
   return (
     <div className="app">
-      <Sidebar />
+      <Sidebar mode={mode} onSelectMode={handleSelectMode} />
       <main className="main">
         <header className="topbar">
-          <h1 className="topbar__title">Решать задачи</h1>
-          <span className="topbar__subtitle">
-            Тактика · база Lichess{meta ? ` · ${meta.motifs.length} приёмов` : ''}
-          </span>
+          <h1 className="topbar__title">{mode === 'tactics' ? 'Решать задачи' : 'Дебюты'}</h1>
+          <span className="topbar__subtitle">{subtitle}</span>
         </header>
 
-        {metaError ? (
+        {fatalError && (
           <div className="fatal-error">
             <div className="error-box" role="alert">
-              {metaError}
+              {fatalError}
             </div>
-            <button type="button" className="btn btn--primary" onClick={() => void boot()}>
+            <button type="button" className="btn btn--primary" onClick={() => void bootTactics()}>
               Повторить
             </button>
           </div>
-        ) : (
+        )}
+
+        {!fatalError && (
           <div className="content">
             <section className="board-column" aria-label="Шахматная доска">
               <Board
@@ -282,27 +298,67 @@ export default function App() {
                 orientation={orientation}
                 movableColor={movableColor}
                 lastMove={boardLastMove}
-                wrongSquares={revealFrame ? null : (session?.wrongSquares ?? null)}
-                onMove={handleMove}
+                wrongSquares={activeRunner.revealFrame ? null : (activeSession?.wrongSquares ?? null)}
+                onMove={activeRunner.handleMove}
               />
             </section>
 
-            {meta && (
-              <PuzzlePanel
-                meta={meta}
-                difficulty={difficulty}
-                motif={motif}
-                session={session}
-                loading={loading}
-                revealing={revealing}
-                loadError={loadError}
-                stats={stats}
-                onDifficulty={handleDifficulty}
-                onMotif={handleMotif}
-                onNew={handleNew}
-                onReveal={handleReveal}
-                onRetry={handleRetry}
+            {mode === 'tactics' ? (
+              meta && (
+                <PuzzlePanel
+                  meta={meta}
+                  difficulty={difficulty}
+                  motif={motif}
+                  session={tactics.session}
+                  loading={tactics.loading}
+                  revealing={tactics.revealing}
+                  loadError={tactics.loadError}
+                  stats={tactics.stats}
+                  onDifficulty={handleDifficulty}
+                  onMotif={handleMotif}
+                  onNew={handleTacticsNew}
+                  onReveal={tactics.handleReveal}
+                  onRetry={handleTacticsRetry}
+                />
+              )
+            ) : openings ? (
+              <OpeningsPanel
+                meta={openings}
+                openingId={openingId}
+                situationId={situationId}
+                difficulty={openingDifficulty}
+                session={openingRunner.session}
+                loading={openingRunner.loading}
+                revealing={openingRunner.revealing}
+                loadError={openingRunner.loadError}
+                stats={openingRunner.stats}
+                onOpening={handleOpening}
+                onSituation={handleSituation}
+                onDifficulty={handleOpeningDifficulty}
+                onNew={handleOpeningsNew}
+                onReveal={openingRunner.handleReveal}
+                onRetry={handleOpeningsRetry}
               />
+            ) : (
+              <section className="panel" aria-label="Дебюты">
+                <h2 className="panel__title">
+                  <span aria-hidden="true">📖</span> Дебюты
+                </h2>
+                {openingsError ? (
+                  <>
+                    <div className="error-box" role="alert">
+                      {openingsError}
+                    </div>
+                    <div className="panel__actions">
+                      <button type="button" className="btn btn--primary" onClick={handleOpeningsRetry}>
+                        Повторить
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="motif-desc">Загружаем дебюты…</p>
+                )}
+              </section>
             )}
           </div>
         )}
