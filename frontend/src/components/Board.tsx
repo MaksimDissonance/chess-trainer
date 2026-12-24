@@ -3,6 +3,7 @@ import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Color, Key } from 'chessground/types';
 import { Chess } from 'chess.js';
+import { computeBlockerSquares } from '../puzzle/boardHints';
 
 export type BoardColor = 'white' | 'black';
 export type PromoRole = 'q' | 'r' | 'b' | 'n';
@@ -30,6 +31,10 @@ const PROMO_ROLES: { role: PromoRole; pieceClass: string; label: string }[] = [
   { role: 'b', pieceClass: 'bishop', label: 'Слон' },
   { role: 'n', pieceClass: 'knight', label: 'Конь' },
 ];
+
+// Как на chess.com: ход ~150 мс с замедлением к концу (кривая ease-out патчится
+// в chessground скриптом scripts/patch-chessground.mjs).
+const MOVE_ANIMATION_MS = 150;
 
 function squareToXY(square: string, orientation: BoardColor): { x: number; y: number } {
   const file = square.charCodeAt(0) - 97;
@@ -68,6 +73,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
   const groundRef = useRef<Api | null>(null);
   const onMoveRef = useRef(onMove);
   const [promo, setPromo] = useState<PromoState | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
     onMoveRef.current = onMove;
@@ -90,7 +96,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
         free: false,
         color: movableColor,
         dests: computeDests(initial),
-        showDests: false,
+        showDests: true,
         events: {
           after: (orig: Key, dest: Key) => {
             const piece = ground.state.pieces.get(dest);
@@ -108,14 +114,29 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       draggable: { enabled: true, showGhost: true },
       selectable: { enabled: true },
       highlight: { lastMove: true, check: true },
-      animation: { enabled: true, duration: 200 },
+      animation: { enabled: true, duration: MOVE_ANIMATION_MS },
       coordinates: false,
-      // Разрешаем синтетические события — нужно для автотестов интерфейса; на игру не влияет.
-      trustAllEvents: true,
     });
     groundRef.current = ground;
 
+    // Выбранная фигура хранится внутри chessground; зеркалим её в React-состояние,
+    // чтобы рисовать кольца на своих фигурах, в которые упирается слон/ладья/ферзь.
+    const syncSelected = () => {
+      queueMicrotask(() => {
+        const current = (ground.state.selected ?? null) as string | null;
+        setSelected((prev) => (prev === current ? prev : current));
+      });
+    };
+    host.addEventListener('mousedown', syncSelected);
+    host.addEventListener('touchstart', syncSelected);
+    document.addEventListener('mouseup', syncSelected);
+    document.addEventListener('touchend', syncSelected);
+
     return () => {
+      host.removeEventListener('mousedown', syncSelected);
+      host.removeEventListener('touchstart', syncSelected);
+      document.removeEventListener('mouseup', syncSelected);
+      document.removeEventListener('touchend', syncSelected);
       ground.destroy();
       groundRef.current = null;
     };
@@ -132,6 +153,8 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
     const chess = new Chess(fen);
     const turn: Color = chess.turn() === 'w' ? 'white' : 'black';
 
+    if (ground.state.selected) ground.selectSquare(null);
+    setSelected(null);
     setPromo(null);
     ground.set({
       fen,
@@ -143,7 +166,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
         free: false,
         color: movableColor,
         dests: computeDests(chess),
-        showDests: false,
+        showDests: true,
       },
     });
   }, [fen, orientation, movableColor, lastMove, wrongSquares]);
@@ -157,6 +180,8 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
 
   const promoXY = promo ? squareToXY(promo.to, orientation) : null;
   const promoTop = promoXY ? (promoXY.y >= 4 ? promoXY.y - 3 : promoXY.y) : 0;
+  const blockerRings =
+    selected && movableColor ? computeBlockerSquares(fen, selected) : [];
 
   return (
     <div className="board-wrap">
@@ -188,6 +213,21 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
           );
         })}
       </div>
+
+      {blockerRings.length > 0 && (
+        <div className="board-overlay" aria-hidden="true">
+          {blockerRings.map((square) => {
+            const { x, y } = squareToXY(square, orientation);
+            return (
+              <div
+                key={`ring-${square}`}
+                className="hint-ring"
+                style={{ left: `${x * 12.5}%`, top: `${y * 12.5}%` }}
+              />
+            );
+          })}
+        </div>
+      )}
 
       {wrongSquares && (
         <div className="board-overlay" aria-hidden="true">

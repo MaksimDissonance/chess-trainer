@@ -102,7 +102,17 @@ try {
   await page.locator('.status-card--player').waitFor({ timeout: 10000 });
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);
 
-  // 2. Неверный ход: сообщение, красная подсветка, откат, счётчик ошибок.
+  // 2. Подсказки ходов: при выборе фигуры появляются серые точки возможных ходов.
+  const firstFrom = puzzle.moves[0].slice(0, 2);
+  await clickSquare(firstFrom);
+  await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length > 0, null, { timeout: 3000 });
+  assert((await page.locator('.board-host square.selected').count()) === 1, 'выбранная фигура не подсвечена');
+  const destCount = await page.locator('.board-host square.move-dest').count();
+  log(`подсказки ходов: ${destCount} точек у фигуры ${firstFrom}`);
+  await clickSquare(firstFrom); // повторный клик по выбранной фигуре снимает выделение
+  await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
+
+  // 3. Неверный ход: сообщение, красная подсветка, откат, счётчик ошибок.
   const wrong = wrongMoveFor(puzzle);
   await clickSquare(wrong.from);
   await clickSquare(wrong.to);
@@ -266,6 +276,34 @@ try {
   stats = await statValues();
   assert(stats[0] === 3 && stats[1] === 2 && stats[2] === 1, `статистика после альтернативного мата: ${stats.join('/')}`);
   log(`альтернативный мат: Rb8# засчитан, статистика ${stats.join('/')}`);
+
+  // 8. Мок-позиция как в видео: выбор слона f1 даёт 5 точек и кольцо на своей пешке g2.
+  mockPayload = {
+    id: 'e2e-dots',
+    fen: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+    moves: ['f1b5', 'g8f6', 'b5c6', 'd7c6', 'e1g1'],
+    rating: 950,
+    themes: ['advantage', 'fork', 'short'],
+    motif: 'fork',
+    motifTitle: 'Вилка',
+    difficulty: 'easy',
+    sideToMove: 'white',
+    gameUrl: null,
+  };
+  await page.locator('.btn--primary').click();
+  await page.waitForFunction(
+    () => Array.from(document.querySelectorAll('.badge')).some((b) => b.textContent?.includes('Рейтинг задачи: 950')),
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.status-card--player').waitFor();
+  await clickSquare('f1');
+  await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length > 0, null, { timeout: 3000 });
+  assert((await page.locator('.board-host square.move-dest').count()) === 5, 'у слона f1 должно быть 5 точек возможных ходов');
+  assert((await page.locator('.hint-ring').count()) === 1, 'на своей пешке g2 должно быть кольцо');
+  await clickSquare('f1');
+  await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
+  log('подсказки как в видео: слон f1 — 5 точек, кольцо на g2');
 
   assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')}`);
   log('E2E SMOKE: OK');
