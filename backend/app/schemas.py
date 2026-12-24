@@ -78,3 +78,59 @@ class OpeningPuzzleOut(PuzzleOut):
     opening_title: str
     situation_id: str
     situation_title: str
+
+
+# ---------- Тренажёр теории дебютов ----------
+
+
+class TheoryMoveOut(ApiModel):
+    uci: str
+    san: str
+    games: int
+    # Доля хода среди всех партий позиции (для показа «% партий»)
+    frequency: float
+    # Вероятность выбора среди книжных ходов (сумма по ходам ноды = 1)
+    weight: float
+    score: float | None
+    is_best: bool
+
+
+class TheoryLineOut(ApiModel):
+    id: str
+    title: str
+    moves: list[str]
+    san: list[str]
+
+
+class TheoryOpeningOut(ApiModel):
+    id: str
+    title: str
+    our_color: str
+    root_fen: str
+    root_last_move: list[str] | None
+    nodes: int
+    max_ply: int
+    main_line_san: str | None
+    lines: list[TheoryLineOut]
+
+
+class TheoryInfoOut(ApiModel):
+    sources: list[str]
+    built_at: str | None
+    openings: list[TheoryOpeningOut]
+
+
+class TheoryNodeOut(ApiModel):
+    opening: str
+    opening_title: str
+    path: str
+    fen: str
+    ply: int
+    our_color: str
+    our_turn: bool
+    terminal: bool
+    last_move: list[str] | None
+    last_move_san: str | None
+    total_games: int
+    opening_name: str | None
+    moves: list[TheoryMoveOut]

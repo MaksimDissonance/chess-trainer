@@ -18,11 +18,13 @@ from app.db import default_db_path
 from app.main import create_app
 from app.openings import OPENINGS, get_situation, situation_key
 from app.puzzle_service import MOTIF_TITLES
+from app.theory_service import default_book_path
 
 pytestmark = pytest.mark.skipif(
     not default_db_path().exists(),
     reason="нет data/puzzles.sqlite — запустите: python scripts/import_puzzles.py",
 )
+BOOK_EXISTS = default_book_path().exists()
 
 
 @pytest.fixture(scope="module")
@@ -208,6 +210,55 @@ def test_real_db_opening_rating_range_all_situations(real_client):
                 assert situation_payload["rangeCount"] == expected
     finally:
         con.close()
+
+
+@pytest.mark.skipif(not BOOK_EXISTS, reason="нет data/opening_book.sqlite — запустите scripts/build_opening_book.py")
+def test_real_theory_book(real_client):
+    info_response = real_client.get("/api/theory")
+    assert info_response.status_code == 200, info_response.text
+    info = info_response.json()
+    assert info["sources"], "в книге не указан источник"
+    openings = {o["id"]: o for o in info["openings"]}
+    assert set(openings) == {"french", "london"}
+
+    for opening_id, opening in openings.items():
+        assert opening["nodes"] > 100
+        assert opening["lines"], "нет главных линий"
+        assert opening["lines"][0]["id"] == "main"
+        root = real_client.get("/api/theory/node", params={"opening": opening_id, "path": ""}).json()
+        assert root["ourTurn"] is True
+        assert root["ourColor"] == opening["ourColor"]
+        assert root["ply"] == 0
+        assert root["fen"] == opening["rootFen"]
+        assert root["moves"] and root["moves"][0]["isBest"] is True
+        if opening_id == "french":
+            assert [m["uci"] for m in root["moves"]] == ["e7e6"]
+            assert root["lastMove"] == ["e2", "e4"]
+
+        for line in opening["lines"]:
+            assert line["moves"] and len(line["moves"]) == len(line["san"])
+            path: list[str] = []
+            node = None
+            for i, uci in enumerate(line["moves"]):
+                node_response = real_client.get(
+                    "/api/theory/node", params={"opening": opening_id, "path": " ".join(path)}
+                )
+                assert node_response.status_code == 200, (opening_id, path)
+                node = node_response.json()
+                assert node["terminal"] is False, (opening_id, line["id"], i)
+                assert node["ourTurn"] is (i % 2 == 0), (opening_id, line["id"], i)
+                legal = [m for m in node["moves"] if m["uci"] == uci]
+                assert legal, f"хода {uci} нет в книге на пути {path}"
+                if node["ourTurn"]:
+                    assert legal[0]["isBest"] is True, f"в линии наш ход {uci} не главный"
+                assert sum(m["weight"] for m in node["moves"]) == pytest.approx(1.0, abs=1e-3)
+                assert all(0.0 <= m["frequency"] <= 1.0 for m in node["moves"])
+                path.append(uci)
+            leaf = real_client.get(
+                "/api/theory/node", params={"opening": opening_id, "path": " ".join(path)}
+            ).json()
+            assert leaf["terminal"] is True, f"линия {line['id']} не заканчивается терминальной позицией"
+            assert leaf["moves"] == []
 
 
 def test_real_db_openings_meta_counts_match_tables(real_client):

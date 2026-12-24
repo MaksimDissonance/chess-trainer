@@ -1,4 +1,5 @@
 import random
+import re
 from contextlib import closing
 from pathlib import Path
 
@@ -38,7 +39,19 @@ from .schemas import (
     OpeningsOut,
     PuzzleOut,
     SituationOut,
+    TheoryInfoOut,
+    TheoryNodeOut,
 )
+from .theory_service import (
+    BookDBError,
+    connect_book,
+    default_book_path,
+    get_info as get_theory_info,
+    get_node as get_theory_node,
+)
+
+_PATH_TOKEN = re.compile(r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+_MAX_BOOK_PATH_TOKENS = 40
 
 
 def meta_payload() -> MetaOut:
@@ -79,14 +92,31 @@ def _parse_rating_range(min_rating: int | None, max_rating: int | None) -> tuple
     return min_rating, max_rating
 
 
-def create_app(db_path: Path | None = None) -> FastAPI:
+def _validate_book_path(path: str) -> str:
+    normalized = " ".join(path.split())
+    if not normalized:
+        return ""
+    tokens = normalized.split(" ")
+    if len(tokens) > _MAX_BOOK_PATH_TOKENS or any(not _PATH_TOKEN.match(t) for t in tokens):
+        raise HTTPException(status_code=422, detail="Некорректный путь (ожидаются ходы UCI через пробел)")
+    return normalized
+
+
+def create_app(db_path: Path | None = None, book_path: Path | None = None) -> FastAPI:
     application = FastAPI(title="Шахматный тренер API")
     application.state.db_path = db_path or default_db_path()
+    application.state.book_path = book_path or default_book_path()
 
     def open_db():
         try:
             return connect(application.state.db_path)
         except PuzzleDBError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    def open_book():
+        try:
+            return connect_book(application.state.book_path)
+        except BookDBError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @application.get("/api/health", response_model=HealthOut)
@@ -220,6 +250,24 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 raise HTTPException(
                     status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"
                 ) from exc
+
+    @application.get("/api/theory", response_model=TheoryInfoOut)
+    def theory_info() -> TheoryInfoOut:
+        con = open_book()
+        with closing(con):
+            return get_theory_info(con)
+
+    @application.get("/api/theory/node", response_model=TheoryNodeOut)
+    def theory_node(opening: str = "french", path: str = "") -> TheoryNodeOut:
+        if opening not in OPENING_BY_ID:
+            raise HTTPException(status_code=422, detail=f"Неизвестный дебют: {opening}")
+        normalized = _validate_book_path(path)
+        con = open_book()
+        with closing(con):
+            node = get_theory_node(con, opening, normalized)
+            if node is None:
+                raise HTTPException(status_code=404, detail="Позиция не найдена в книге дебютов")
+            return node
 
     return application
 

@@ -1,9 +1,11 @@
-# Данные (большие файлы, не в git): база Lichess и SQLite
+# Данные (большие файлы, не в git): база Lichess, SQLite, кеш Explorer и токен
 data/*.zst
 data/*.sqlite
 data/*.sqlite-*
 data/*.db
 data/*.db-*
+data/explorer_cache/
+data/lichess_token.txt
 
 # Python
 .venv/
