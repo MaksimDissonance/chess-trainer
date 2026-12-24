@@ -3,7 +3,9 @@ import { Chess } from 'chess.js';
 import {
   applyOpponentReply,
   applyPlayerMove,
+  positionAtPly,
   revealSolution,
+  reviewPosition,
   startSession,
   type PromoPiece,
   type SessionState,
@@ -216,5 +218,36 @@ describe('revealSolution', () => {
     const { state, frames } = revealSolution(solved);
     expect(frames).toEqual([]);
     expect(state).toEqual(solved);
+  });
+});
+
+describe('просмотр решения (positionAtPly / reviewPosition)', () => {
+  it('positionAtPly возвращает позицию после N полуходов от начала задачи', () => {
+    const state = startSession(comboPuzzle);
+    expect(positionAtPly(state, 0)).toEqual({ fen: comboPuzzle.fen, lastMove: null });
+    const after1 = positionAtPly(state, 1);
+    expect(after1.fen).toBe(replay(comboPuzzle.fen, ['e6e7']));
+    expect(after1.lastMove).toEqual(['e6', 'e7']);
+    const all = positionAtPly(state, 99);
+    expect(all.fen).toBe(replay(comboPuzzle.fen, comboPuzzle.moves));
+    expect(all.lastMove).toEqual(['h6', 'c1']);
+  });
+
+  it('reviewPosition: конец решения — конечная позиция задачи, промежуточные — по ходам решения', () => {
+    const revealed = revealSolution(startSession(comboPuzzle)).state;
+    expect(revealed.phase).toBe('revealed');
+    expect(reviewPosition(revealed, 5)).toEqual({ fen: revealed.fen, lastMove: revealed.lastMove });
+    expect(reviewPosition(revealed, 2)).toEqual(positionAtPly(revealed, 2));
+    expect(reviewPosition(revealed, 0)).toEqual({ fen: comboPuzzle.fen, lastMove: null });
+    // шаг больше длины решения прижимается к конечной позиции
+    expect(reviewPosition(revealed, 99).fen).toBe(revealed.fen);
+  });
+
+  it('reviewPosition для альтернативного мата: конец — фактическая позиция (b1b8), шаг назад — начало', () => {
+    const solved = applyPlayerMove(startSession(altMatePuzzle), { from: 'b1', to: 'b8' }).state;
+    expect(solved.phase).toBe('solved');
+    expect(solved.solutionSan).toEqual(['Rb8#']);
+    expect(reviewPosition(solved, 1)).toEqual({ fen: solved.fen, lastMove: ['b1', 'b8'] });
+    expect(reviewPosition(solved, 0)).toEqual({ fen: altMatePuzzle.fen, lastMove: null });
   });
 });

@@ -20,6 +20,7 @@ import {
   type RatingRange,
 } from './puzzle/rating';
 import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
+import { reviewPosition } from './puzzle/session';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -367,14 +368,24 @@ export default function App() {
   const orientation = isTheoryView
     ? theory.ourColor
     : (activeSession?.playerColor ?? 'white');
+  // В решённой задаче или после показа решения можно листать ходы: доска показывает
+  // позицию после reviewStep полуходов (по умолчанию — конечную).
+  const reviewView =
+    !isTheoryView &&
+    activeSession &&
+    (activeSession.phase === 'solved' || activeSession.phase === 'revealed')
+      ? reviewPosition(activeSession, activeRunner.reviewStep)
+      : null;
   const boardFen = isTheoryView
     ? theory.fen
-    : (activeRunner.revealFrame?.fen ?? activeSession?.fen ?? START_FEN);
+    : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
   const boardLastMove = isTheoryView
     ? theory.lastMove
     : activeRunner.revealFrame
       ? activeRunner.revealFrame.lastMove
-      : (activeSession?.lastMove ?? null);
+      : reviewView
+        ? reviewView.lastMove
+        : (activeSession?.lastMove ?? null);
   const boardWrongSquares = isTheoryView
     ? theory.wrongSquares
     : activeRunner.revealFrame || activeRunner.revealing
@@ -489,6 +500,10 @@ export default function App() {
                       onRestart={restartTactics}
                       onReveal={tactics.handleReveal}
                       onRetry={handleTacticsRetry}
+                      reviewStep={tactics.reviewStep}
+                      onReviewSelect={tactics.handleReviewSelect}
+                      onReviewPrev={tactics.handleReviewPrev}
+                      onReviewNext={tactics.handleReviewNext}
                     />
                   )
                 ) : isTheoryView ? (
@@ -511,6 +526,10 @@ export default function App() {
                     onRestart={restartOpening}
                     onReveal={openingRunner.handleReveal}
                     onRetry={handleOpeningsRetry}
+                    reviewStep={openingRunner.reviewStep}
+                    onReviewSelect={openingRunner.handleReviewSelect}
+                    onReviewPrev={openingRunner.handleReviewPrev}
+                    onReviewNext={openingRunner.handleReviewNext}
                   />
                 ) : (
                   <section className="panel" aria-label="Дебюты">

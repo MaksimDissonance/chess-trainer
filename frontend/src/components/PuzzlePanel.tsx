@@ -3,6 +3,7 @@ import type { RatingRange } from '../puzzle/rating';
 import type { SessionState } from '../puzzle/session';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
+import { ReviewNav, SolutionLine } from './SolutionLine';
 
 interface PuzzlePanelProps {
   meta: Meta;
@@ -13,12 +14,16 @@ interface PuzzlePanelProps {
   revealing: boolean;
   loadError: string | null;
   stats: Stats;
+  reviewStep: number;
   onRange: (range: RatingRange) => void;
   onMotif: (id: string) => void;
   onNew: () => void;
   onRestart: () => void;
   onReveal: () => void;
   onRetry: () => void;
+  onReviewSelect: (moveIndex: number) => void;
+  onReviewPrev: () => void;
+  onReviewNext: () => void;
 }
 
 export function PuzzlePanel({
@@ -30,12 +35,16 @@ export function PuzzlePanel({
   revealing,
   loadError,
   stats,
+  reviewStep,
   onRange,
   onMotif,
   onNew,
   onRestart,
   onReveal,
   onRetry,
+  onReviewSelect,
+  onReviewPrev,
+  onReviewNext,
 }: PuzzlePanelProps) {
   const status = buildStatus(session, loading, revealing, loadError);
   const selectedMotif = meta.motifs.find((m) => m.id === motif);
@@ -46,7 +55,9 @@ export function PuzzlePanel({
   const isFinished = phase === 'solved' || phase === 'revealed';
   const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
   const canRestart = canRestartPuzzle(session, loading, revealing);
-  const showSolution = Boolean(session) && isFinished && (session?.solutionSan.length ?? 0) > 0;
+  const reviewTotal = session?.solutionSan.length ?? 0;
+  const reviewCurrent = Math.max(0, Math.min(reviewTotal, reviewStep));
+  const showSolution = Boolean(session) && isFinished && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
 
@@ -126,7 +137,11 @@ export function PuzzlePanel({
         )}
         <div className="status-text">{status.title}</div>
         {showSolution && session && (
-          <div className="solution-line">{session.solutionSan.join(' ')}</div>
+          <SolutionLine
+            moves={session.solutionSan}
+            activePly={reviewCurrent}
+            onSelect={onReviewSelect}
+          />
         )}
       </div>
 
@@ -137,6 +152,14 @@ export function PuzzlePanel({
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>
+        {showSolution && (
+          <ReviewNav
+            canPrev={reviewCurrent > 0}
+            canNext={reviewCurrent < reviewTotal}
+            onPrev={onReviewPrev}
+            onNext={onReviewNext}
+          />
+        )}
       </div>
 
       <div className="stats" aria-label="Статистика сессии">

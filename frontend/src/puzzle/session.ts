@@ -157,6 +157,34 @@ export function applyOpponentReply(state: SessionState): SessionState {
   };
 }
 
+/** Позиция после `plies` полуходов решения (0 — исходная позиция задачи). */
+export function positionAtPly(
+  state: SessionState,
+  plies: number,
+): { fen: string; lastMove: [string, string] | null } {
+  const chess = new Chess(state.puzzle.fen);
+  let lastMove: [string, string] | null = null;
+  const count = Math.max(0, Math.min(plies, state.puzzle.moves.length));
+  for (const uci of state.puzzle.moves.slice(0, count)) {
+    const played = chess.move(parseUci(uci));
+    lastMove = [played.from, played.to];
+  }
+  return { fen: chess.fen(), lastMove };
+}
+
+/**
+ * Позиция для просмотра решения: `step` — сколько полуходов решения показано
+ * (0 — начало задачи, solutionSan.length — конечная позиция задачи).
+ */
+export function reviewPosition(
+  state: SessionState,
+  step: number,
+): { fen: string; lastMove: [string, string] | null } {
+  const total = state.solutionSan.length;
+  if (step >= total) return { fen: state.fen, lastMove: state.lastMove };
+  return positionAtPly(state, Math.max(0, step));
+}
+
 export function revealSolution(state: SessionState): {
   state: SessionState;
   frames: RevealFrame[];

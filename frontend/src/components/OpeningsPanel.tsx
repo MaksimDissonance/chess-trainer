@@ -3,6 +3,7 @@ import type { RatingRange } from '../puzzle/rating';
 import type { SessionState } from '../puzzle/session';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
+import { ReviewNav, SolutionLine } from './SolutionLine';
 
 interface OpeningsPanelProps {
   meta: OpeningsMeta;
@@ -14,6 +15,7 @@ interface OpeningsPanelProps {
   revealing: boolean;
   loadError: string | null;
   stats: Stats;
+  reviewStep: number;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
   onRange: (range: RatingRange) => void;
@@ -21,6 +23,9 @@ interface OpeningsPanelProps {
   onRestart: () => void;
   onReveal: () => void;
   onRetry: () => void;
+  onReviewSelect: (moveIndex: number) => void;
+  onReviewPrev: () => void;
+  onReviewNext: () => void;
 }
 
 export function OpeningsPanel({
@@ -33,6 +38,7 @@ export function OpeningsPanel({
   revealing,
   loadError,
   stats,
+  reviewStep,
   onOpening,
   onSituation,
   onRange,
@@ -40,6 +46,9 @@ export function OpeningsPanel({
   onRestart,
   onReveal,
   onRetry,
+  onReviewSelect,
+  onReviewPrev,
+  onReviewNext,
 }: OpeningsPanelProps) {
   const opening = meta.openings.find((o) => o.id === openingId) ?? meta.openings[0];
   const situation =
@@ -50,7 +59,9 @@ export function OpeningsPanel({
   const isFinished = phase === 'solved' || phase === 'revealed';
   const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
   const canRestart = canRestartPuzzle(session, loading, revealing);
-  const showSolution = session !== null && isFinished && session.solutionSan.length > 0;
+  const reviewTotal = session?.solutionSan.length ?? 0;
+  const reviewCurrent = Math.max(0, Math.min(reviewTotal, reviewStep));
+  const showSolution = session !== null && isFinished && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
 
@@ -167,7 +178,11 @@ export function OpeningsPanel({
         )}
         <div className="status-text">{status.title}</div>
         {showSolution && session && (
-          <div className="solution-line">{session.solutionSan.join(' ')}</div>
+          <SolutionLine
+            moves={session.solutionSan}
+            activePly={reviewCurrent}
+            onSelect={onReviewSelect}
+          />
         )}
       </div>
 
@@ -178,6 +193,14 @@ export function OpeningsPanel({
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>
+        {showSolution && (
+          <ReviewNav
+            canPrev={reviewCurrent > 0}
+            canNext={reviewCurrent < reviewTotal}
+            onPrev={onReviewPrev}
+            onNext={onReviewNext}
+          />
+        )}
       </div>
 
       <div className="stats" aria-label="Статистика сессии">

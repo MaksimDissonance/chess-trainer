@@ -71,6 +71,15 @@ async function squarePoint(square) {
   return { x: box.x + (x + 0.5) * size, y: box.y + (y + 0.5) * size };
 }
 
+// Снимок расстановки фигур на доске (класс + позиция) для проверки навигации по решению.
+const boardSnapshot = () =>
+  page.evaluate(() =>
+    Array.from(document.querySelectorAll('.board-host cg-board piece'))
+      .map((el) => `${el.className}|${el.style.transform}`)
+      .sort()
+      .join(';'),
+  );
+
 async function clickSquare(square) {
   const point = await squarePoint(square);
   await page.mouse.click(point.x, point.y);
@@ -249,17 +258,109 @@ try {
   await page.locator('.status-card--player').waitFor();
   log(`следующая задача ${secondPuzzle.id}`);
 
-  // 5. «Показать решение»: анимация, финальный статус «Решение:», серия сбрасывается.
+  // 5. «Показать решение»: замедленная анимация, финальный статус «Решение:», серия
+  // сбрасывается; ходы решения кликабельны, под кнопкой — стрелки «назад/вперёд».
+  const revealStartedAt = Date.now();
   await page.getByRole('button', { name: 'Показать решение' }).click();
   await page.waitForFunction(
     () => document.querySelector('.status-text')?.textContent === 'Решение:',
     null,
-    { timeout: 20000 },
+    { timeout: 30000 },
+  );
+  const revealElapsed = Date.now() - revealStartedAt;
+  const expectedRevealMs = secondPuzzle.moves.length * 850;
+  assert(
+    revealElapsed >= expectedRevealMs,
+    `показ решения слишком быстрый: ${revealElapsed} мс при ${secondPuzzle.moves.length} ходах (ожидалось не меньше ${expectedRevealMs} мс)`,
   );
   assert((await page.locator('.solution-line').innerText()).trim().length > 0, 'решение не показано');
   stats = await statValues();
   assert(stats[2] === 0, `серия должна сброситься в 0, стала ${stats[2]}`);
-  log(`показано решение, статистика ${stats.join('/')}`);
+
+  // каждый ход решения — отдельная кнопка с SAN
+  const expectedSans = [];
+  {
+    const solver = new Chess(secondPuzzle.fen);
+    for (const uci of secondPuzzle.moves) {
+      const move = solver.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci[4] } : {}),
+      });
+      expectedSans.push(move.san);
+    }
+  }
+  const solutionButtons = page.locator('.panel .solution-line .solution-move');
+  assert((await solutionButtons.count()) === expectedSans.length, 'в строке решения не все ходы стали кнопками');
+  assert(
+    (await solutionButtons.allInnerTexts()).map((t) => t.trim()).join(' ') === expectedSans.join(' '),
+    'SAN-ходы решения не совпали с ожидаемыми',
+  );
+  const prevMoveButton = page.getByRole('button', { name: 'Предыдущий ход', exact: true });
+  const nextMoveButton = page.getByRole('button', { name: 'Следующий ход', exact: true });
+  const activeMove = page.locator('.panel .solution-line .solution-move--active');
+  const navPlacement = await page.evaluate(() => {
+    const nav = document.querySelector('.panel .review-nav');
+    const previous = nav?.previousElementSibling;
+    return {
+      exists: Boolean(nav),
+      previousText: previous?.textContent?.trim() ?? '',
+      previousDisabled: previous instanceof HTMLButtonElement ? previous.disabled : false,
+    };
+  });
+  assert(
+    navPlacement.exists &&
+      navPlacement.previousText === 'Показать решение' &&
+      navPlacement.previousDisabled,
+    `кнопки-стрелки должны быть под неактивной «Показать решение», получили ${JSON.stringify(navPlacement)}`,
+  );
+  assert(await nextMoveButton.isDisabled(), 'в конце решения «Следующий ход» должен быть недоступен');
+  assert(!(await prevMoveButton.isDisabled()), '«Предыдущий ход» должен быть доступен');
+  await sleep(400); // даём доиграть анимации
+  const finalSnapshot = await boardSnapshot();
+  assert(
+    (await activeMove.innerText()).trim() === expectedSans[expectedSans.length - 1],
+    'в конце решения активным должен быть последний ход',
+  );
+
+  // стрелка «назад» откатывает доску на ход назад
+  await prevMoveButton.click();
+  await sleep(400);
+  const prevSnapshot = await boardSnapshot();
+  assert(prevSnapshot !== finalSnapshot, 'шаг назад по решению не изменил позицию на доске');
+  if (expectedSans.length >= 2) {
+    assert(
+      (await activeMove.innerText()).trim() === expectedSans[expectedSans.length - 2],
+      'после шага назад активный ход не сдвинулся',
+    );
+  } else {
+    assert((await activeMove.count()) === 0, 'в начале решения не должно быть активного хода');
+  }
+  assert(!(await nextMoveButton.isDisabled()), 'после шага назад «Следующий ход» должен стать доступен');
+  if (expectedSans.length === 1) {
+    assert(await prevMoveButton.isDisabled(), 'в начале решения «Предыдущий ход» должен быть недоступен');
+  }
+
+  // клик по ходу в тексте решения показывает позицию после этого хода
+  await solutionButtons.first().click();
+  await sleep(400);
+  assert((await activeMove.innerText()).trim() === expectedSans[0], 'клик по первому ходу решения не переключил позицию');
+  assert(!(await prevMoveButton.isDisabled()), 'после первого хода «Предыдущий ход» должен быть доступен');
+  // стрелка «вперёд» доводит до конца решения
+  for (let i = 1; i < expectedSans.length; i += 1) await nextMoveButton.click();
+  await sleep(150);
+  assert(await nextMoveButton.isDisabled(), 'в конце решения «Следующий ход» должен быть недоступен');
+  assert(
+    (await activeMove.innerText()).trim() === expectedSans[expectedSans.length - 1],
+    'после шагов вперёд активным должен быть последний ход',
+  );
+  // клик по последнему ходу возвращает конечную позицию
+  await solutionButtons.last().click();
+  await sleep(400);
+  assert((await boardSnapshot()) === finalSnapshot, 'клик по последнему ходу не вернул конечную позицию');
+  log(
+    `показано решение за ${revealElapsed} мс (${expectedSans.length} ходов: ${expectedSans.join(' ')}), навигация по ходам работает, статистика ${stats.join('/')}`,
+  );
 
   // 6. Пресеты сложности и произвольный диапазон рейтинга сразу грузят новую задачу.
   const isRangedPuzzle = (response) =>
