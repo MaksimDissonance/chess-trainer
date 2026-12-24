@@ -434,24 +434,47 @@ try {
     const from = uci.slice(0, 2);
     const to = uci.slice(2, 4);
     const promotion = uci[4];
+    // Даём доиграть анимации ходов (300 мс), чтобы клики не попали в середину движения фигуры.
+    await sleep(380);
     await clickSquare(from);
     await clickSquare(to);
     if (promotion) {
       await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: ROLE_LABELS[promotion], exact: true }).click();
     }
+    // Даём React отрисовать ответ на ход (статус «Соперник отвечает…»), чтобы не
+    // принять старую надпись «Продолжайте» за уже завершившийся ответ соперника.
+    await sleep(150);
     if (i < openingPlayerMoves.length - 1) {
-      await page.locator('.panel--openings .status-card--loading').waitFor({ timeout: 3000 });
-      await page.waitForFunction(
-        () =>
-          (document.querySelector('.panel--openings .status-text')?.textContent ?? '').includes(
-            'Продолжайте',
-          ),
-        null,
-        { timeout: 5000 },
-      );
+      // Ждём возвращения нашего хода после ответа соперника (по тексту, а не по
+      // промежуточному статусу «Соперник отвечает…», который легко пропустить).
+      try {
+        await page.waitForFunction(
+          () =>
+            document.querySelector('.panel--openings .status-card--player') !== null &&
+            (document.querySelector('.panel--openings .status-text')?.textContent ?? '').includes(
+              'Продолжайте',
+            ),
+          null,
+          { timeout: 8000 },
+        );
+      } catch (waitError) {
+        const statusNow = await page.locator('.panel--openings .status-text').innerText();
+        const statsNow = await statValues();
+        throw new Error(
+          `дебюты: ход ${i + 1}/${openingPlayerMoves.length} ${uci} не принят (задача ${attackPuzzle.id}, рейтинг ${attackPuzzle.rating}, ходы ${attackPuzzle.moves.join(' ')}); статус «${statusNow.trim()}», статистика ${statsNow.join('/')}: ${waitError.message}`,
+        );
+      }
     } else {
-      await page.locator('.panel--openings .status-card--solved').waitFor({ timeout: 5000 });
+      try {
+        await page.locator('.panel--openings .status-card--solved').waitFor({ timeout: 8000 });
+      } catch (waitError) {
+        const statusNow = await page.locator('.panel--openings .status-text').innerText();
+        const statsNow = await statValues();
+        throw new Error(
+          `дебюты: финальный ход ${i + 1}/${openingPlayerMoves.length} ${uci} не принят (задача ${attackPuzzle.id}, рейтинг ${attackPuzzle.rating}, ходы ${attackPuzzle.moves.join(' ')}); статус «${statusNow.trim()}», статистика ${statsNow.join('/')}: ${waitError.message}`,
+        );
+      }
     }
   }
   let openingStats = await statValues();
@@ -460,6 +483,141 @@ try {
     `статистика дебютов после решения: ${openingStats.join('/')} (ожидалось 1/0/1)`,
   );
   log(`ситуация «Атака на короля»: задача ${attackPuzzle.id}, решение ${(await page.locator('.solution-line').innerText()).trim()}, статистика ${openingStats.join('/')}`);
+
+  // 9b. Тренажёр теории дебютов: вкладка «Теория» в разделе «Дебюты».
+  const theoryInfoResponse = page.waitForResponse(
+    (response) => response.url().endsWith('/api/theory') && response.status() === 200,
+  );
+  const theoryRootResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/theory/node') &&
+      response.url().includes('opening=french') &&
+      response.url().endsWith('path=') &&
+      response.status() === 200,
+  );
+  await page.getByRole('tab', { name: 'Теория', exact: true }).click();
+  const theoryInfo = await (await theoryInfoResponse).json();
+  const theoryRoot = await (await theoryRootResponse).json();
+  assert(
+    theoryInfo.openings.map((o) => o.id).join(',') === 'french,london',
+    'в /api/theory должны быть французская защита и лондонская система',
+  );
+  assert(theoryRoot.ourTurn === true && theoryRoot.moves[0]?.uci === 'e7e6', 'корень французской защиты не тот');
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+  assert((await page.locator('.board-host').getAttribute('class'))?.includes('orientation-black'), 'доска во французской защите не развёрнута за чёрных');
+  await page.locator('.panel--theory .theory-hint__move--best').waitFor({ timeout: 3000 });
+  assert((await page.locator('.panel--theory .theory-hint__move--best .theory-hint__san').innerText()).trim() === 'e6', 'подсказка не показывает главный ход e6');
+  assert((await page.locator('.panel--theory .theory-hint__move--best .theory-hint__tag').innerText()).trim().toLowerCase() === 'лучший ход', 'главный ход не помечен «лучший ход»');
+  let theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/0/0', `стартовая статистика теории не 0/0/0: ${theoryStats.join('/')}`);
+  log(`теория: загружена книга (${theoryInfo.openings.length} дебюта), французская защита, подсказка e6`);
+
+  // неверный ход: ошибка, красная подсветка, откат
+  await clickSquare('c7');
+  await clickSquare('c5');
+  await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
+  assert((await page.locator('.panel--theory .status-text').innerText()).includes('Неверно'), 'нет сообщения «Неверно» в теории');
+  assert((await page.locator('.board-wrap .wrong-square').count()) === 2, 'нет подсветки неверного хода в теории');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/0/1', `после неверного хода в теории ожидалось 0/0/1, получили ${theoryStats.join('/')}`);
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  assert((await page.locator('.board-wrap .wrong-square').count()) === 0, 'подсветка ошибки в теории не исчезла');
+
+  // верный ход e6: соперник отвечает по книге, возвращается наш ход
+  await clickSquare('e7');
+  await clickSquare('e6');
+  await sleep(150);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.panel--theory .status-card--player') !== null &&
+      (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Ваш ход'),
+    null,
+    { timeout: 10000 },
+  );
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/1/1', `после хода e6 ожидалось 0/1/1, получили ${theoryStats.join('/')}`);
+  assert((await page.locator('.panel--theory .theory-hint__move--best').count()) === 1, 'после ответа соперника нет подсказки с главным ходом');
+  log(`французская защита: e6 принят, соперник ответил, статистика теории ${theoryStats.join('/')}`);
+
+  // лондонская система: на 1-м ходу два книжных хода, неглавный Nf3 тоже засчитывается
+  const londonRootResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/theory/node') &&
+      response.url().includes('opening=london') &&
+      response.url().endsWith('path=') &&
+      response.status() === 200,
+  );
+  await page.locator('.panel--theory .opening-card', { hasText: 'Лондонская система' }).click();
+  const londonTheoryRoot = await (await londonRootResponse).json();
+  assert(londonTheoryRoot.moves.map((m) => m.uci).join(',') === 'd2d4,g1f3', 'в книге Лондона на 1-м ходу не d4 и Nf3');
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+  assert((await page.locator('.board-host').getAttribute('class'))?.includes('orientation-white'), 'доска в лондонской системе не развёрнута за белых');
+  assert((await page.locator('.panel--theory .badge--accent').innerText()).trim() === 'Лондонская система', 'бейдж дебюта не обновился');
+  assert((await page.locator('.panel--theory .theory-hint__move').count()) === 2, 'в подсказке Лондона не два книжных хода');
+  assert((await page.locator('.panel--theory .theory-hint__move--best .theory-hint__san').innerText()).trim() === 'd4', 'главный ход Лондона не d4');
+  await clickSquare('g1');
+  await clickSquare('f3');
+  await sleep(150);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.panel--theory .status-card--player') !== null &&
+      (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Ваш ход'),
+    null,
+    { timeout: 10000 },
+  );
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/2/1', `после неглавного Nf3 ожидалось 0/2/1, получили ${theoryStats.join('/')}`);
+  assert(
+    (await page.locator('.panel--theory .theory-notice').innerText()).includes('Ход по теории, но главный — d4'),
+    'нет пояснения, что ход книжный, но главный — d4',
+  );
+  log(`лондонская система: Nf3 засчитан с пояснением «главный — d4», статистика ${theoryStats.join('/')}`);
+
+  // режим «Линии»: проходим главную линию лондонской системы целиком
+  const londonMain = theoryInfo.openings
+    .find((o) => o.id === 'london')
+    .lines.find((l) => l.id === 'main');
+  await page.locator('.panel--theory .segmented__btn', { hasText: 'Линии' }).click();
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 5000 });
+  assert((await page.locator('.panel--theory .line-option').count()) === theoryInfo.openings[1].lines.length, 'список линий Лондона не совпал');
+  assert((await page.locator('.panel--theory .line-option--active').getAttribute('title')) === londonMain.san.join(' '), 'активна не главная линия');
+  assert((await page.locator('.panel--theory .theory-hint__san').innerText()).trim() === londonMain.san[0], 'подсказка линии не показывает первый ход');
+
+  // неверный ход в линии — ошибка и откат
+  await clickSquare('e2');
+  await clickSquare('e4');
+  await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/2/2', `после ошибки в линии ожидалось 0/2/2, получили ${theoryStats.join('/')}`);
+
+  for (let i = 0; i < londonMain.moves.length; i += 1) {
+    const uci = londonMain.moves[i];
+    if (i % 2 !== 0) continue; // ходы соперника играются автоматически
+    await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+    await sleep(360); // даём доиграть анимации ходов перед кликами
+    assert(
+      (await page.locator('.panel--theory .theory-hint__san').innerText()).trim() === londonMain.san[i],
+      `подсказка линии на полуходе ${i} не ${londonMain.san[i]}`,
+    );
+    await clickSquare(uci.slice(0, 2));
+    await clickSquare(uci.slice(2, 4));
+    // Даём React отрисовать наш ход (статус «Соперник отвечает по линии…»), затем
+    // следующий шаг цикла дождётся возврата нашего хода после ответа соперника.
+    await sleep(150);
+  }
+  await page.locator('.panel--theory .status-card--solved').waitFor({ timeout: 8000 });
+  assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'нет сообщения «Линия пройдена»');
+  assert((await page.locator('.panel--theory .solution-line').innerText()).trim() === londonMain.san.join(' '), 'SAN пройденной линии не совпал');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '1/8/2', `после прохождения линии ожидалось 1/8/2, получили ${theoryStats.join('/')}`);
+  log(`линия Лондона пройдена: ${londonMain.san.join(' ')}, статистика теории ${theoryStats.join('/')}`);
+
+  // «Следующая линия» переключает на следующую линию
+  await page.getByRole('button', { name: 'Следующая линия', exact: true }).click();
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  assert((await page.locator('.panel--theory .badge').allInnerTexts()).some((t) => t.includes('Линия 2 из')), 'следующая линия не выбралась');
+  log('следующая линия: переключение работает');
 
   // возвращаемся в «Задачи» — тактическая лента и её статистика сохранились отдельно
   await page.getByRole('button', { name: 'Задачи', exact: true }).click();
@@ -481,6 +639,7 @@ try {
     { timeout: 3000 },
   );
   const settingsItems = await page.locator('.settings-stats__item').allInnerTexts();
+  assert(settingsItems.length === 3, `в настройках должно быть 3 блока статистики, а не ${settingsItems.length}`);
   // text-transform: uppercase делает innerText заголовков ЗАДАЧИ/ДЕБЮТЫ — сравниваем без учёта регистра
   assert(
     /задачи[\s\S]*решено:\s*3[\s\S]*ошибок:\s*2[\s\S]*серия:\s*1/i.test(settingsItems[0]),
@@ -490,6 +649,10 @@ try {
     /дебюты[\s\S]*решено:\s*1[\s\S]*ошибок:\s*0[\s\S]*серия:\s*1/i.test(settingsItems[1]),
     `в настройках неверная статистика дебютов: ${JSON.stringify(settingsItems[1])}`,
   );
+  assert(
+    /теория дебютов[\s\S]*пройдено:\s*1[\s\S]*верных ходов:\s*8[\s\S]*ошибок:\s*2/i.test(settingsItems[2]),
+    `в настройках неверная статистика теории: ${JSON.stringify(settingsItems[2])}`,
+  );
 
   await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).click();
   assert((await page.locator('.confirm-row__text').innerText()).includes('Обнулить'), 'нет подтверждения сброса статистики');
@@ -497,11 +660,21 @@ try {
   assert(await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).isVisible(), 'после отмены кнопка сброса пропала');
   await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).click();
   await page.getByRole('button', { name: 'Да, сбросить', exact: true }).click();
-  await page.waitForFunction(() => {
-    const items = Array.from(document.querySelectorAll('.settings-stats__item'));
-    return items.length === 2 && items.every((el) => /Решено:\s*0[\s\S]*Ошибок:\s*0[\s\S]*Серия:\s*0/.test(el.textContent ?? ''));
-  }, null, { timeout: 3000 });
-  log('настройки: статистика сброшена в обоих разделах (0/0/0)');
+  await page.waitForFunction(
+    () => {
+      const items = Array.from(document.querySelectorAll('.settings-stats__item'));
+      return (
+        items.length === 3 &&
+        items
+          .slice(0, 2)
+          .every((el) => /Решено:\s*0[\s\S]*Ошибок:\s*0[\s\S]*Серия:\s*0/.test(el.textContent ?? '')) &&
+        /Пройдено:\s*0[\s\S]*Верных ходов:\s*0[\s\S]*Ошибок:\s*0/.test(items[2]?.textContent ?? '')
+      );
+    },
+    null,
+    { timeout: 3000 },
+  );
+  log('настройки: статистика сброшена во всех трёх разделах (0/0)');
 
   await page.getByRole('button', { name: 'Задачи', exact: true }).click();
   await page.waitForFunction(
@@ -528,6 +701,16 @@ try {
   assert((await page.getByLabel('Минимальный рейтинг задачи').inputValue()) === '1300', 'мин. рейтинг не сбросился к 1300');
   assert((await page.getByLabel('Максимальный рейтинг задачи').inputValue()) === '1899', 'макс. рейтинг не сбросился к 1899');
   log('сброс настроек: средняя сложность 1300–1899 и «Все приёмы» восстановлены');
+
+  // сброс настроек вернул тренажёр теории к французской защите в режиме «Соперник»
+  await page.getByRole('button', { name: 'Дебюты', exact: true }).click();
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+  assert((await page.locator('.panel--theory .opening-card--active').innerText()).includes('Французская защита'), 'в теории не сбросился дебют');
+  assert((await page.locator('.panel--theory .segmented__btn--active').innerText()).trim() === 'Соперник', 'в теории не сбросился режим');
+  assert((await page.locator('.panel--theory .theory-hint__move--best .theory-hint__san').innerText()).trim() === 'e6', 'после сброса настроек подсказка теории не e6');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/0/0', `сброс настроек не должен менять статистику теории: ${theoryStats.join('/')}`);
+  log('сброс настроек: теория снова открывает французскую защиту в режиме «Соперник», статистика 0/0/0');
 
   assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')}`);
   log('E2E SMOKE: OK');

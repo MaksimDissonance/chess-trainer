@@ -994,6 +994,229 @@ button {
   font-size: 14px;
 }
 
+/* ---------- Дебюты: подразделы и тренажёр теории ---------- */
+
+.tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+}
+
+.tabs__btn {
+  padding: 8px 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #c9c7c4;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tabs__btn:hover {
+  color: var(--text);
+}
+
+.tabs__btn--active,
+.tabs__btn--active:hover {
+  background: var(--accent);
+  color: #1c2a10;
+}
+
+.segmented--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.panel--theory {
+  gap: 12px;
+}
+
+.theory-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-hover) transparent;
+}
+
+.line-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  color: #e2e0dd;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.line-option:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.line-option--active,
+.line-option--active:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.line-option__num {
+  flex: none;
+  min-width: 16px;
+  padding-top: 1px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.line-option--active .line-option__num {
+  color: var(--accent-text);
+}
+
+.line-option__title {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.theory-line-title {
+  color: #d6d4d1;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.theory-notice {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(247, 198, 49, 0.12);
+  color: #ffe08a;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.theory-done-note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.theory-hint-closed {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.theory-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(129, 182, 76, 0.3);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+
+.theory-hint__title {
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.theory-hint__moves {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.theory-hint__move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.theory-hint__move--best {
+  border-color: var(--accent);
+  background: rgba(129, 182, 76, 0.16);
+}
+
+.theory-hint__san {
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.theory-hint__tag {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.theory-hint__tag--best {
+  background: var(--accent);
+  color: #1c2a10;
+}
+
+.theory-hint__share {
+  margin-left: auto;
+  color: #d6d4d1;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.theory-hint__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.theory-hint__best {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theory__text--line {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12.5px;
+  word-break: break-word;
+}
+
+.theory-source {
+  color: var(--muted);
+}
+
 /* ---------- Адаптив ---------- */
 
 @media (max-width: 1080px) {

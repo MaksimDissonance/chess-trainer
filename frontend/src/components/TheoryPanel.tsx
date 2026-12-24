@@ -1,0 +1,339 @@
+import type { TheoryInfo } from '../api';
+import { formatShare, sanSequence } from '../puzzle/theory';
+import type { TheoryMode } from '../puzzle/theoryPrefs';
+import type { TheoryTrainer } from '../puzzle/useTheoryTrainer';
+
+interface TheoryPanelProps {
+  trainer: TheoryTrainer;
+}
+
+function sourceLabel(sources: string[]): string {
+  const lichess = sources.includes('lichess');
+  const masters = sources.includes('masters');
+  if (masters && lichess) return 'партии мастеров и база Lichess (блиц, рапид, классика)';
+  if (lichess) return 'база Lichess (блиц, рапид, классика)';
+  return 'партии мастеров Lichess';
+}
+
+function statusView(trainer: TheoryTrainer): { tone: string; title: string } {
+  const { run } = trainer;
+  switch (run.phase) {
+    case 'loading':
+      return { tone: 'loading', title: 'Загружаем позицию…' };
+    case 'our-turn':
+      return {
+        tone: 'player',
+        title: run.mode === 'lines' ? 'Ваш ход — продолжите линию.' : 'Ваш ход — сыграйте по теории.',
+      };
+    case 'opponent-turn':
+      return {
+        tone: 'loading',
+        title: run.mode === 'lines' ? 'Соперник отвечает по линии…' : 'Соперник отвечает по книге…',
+      };
+    case 'wrong':
+      return { tone: 'wrong', title: 'Неверно — попробуйте ещё.' };
+    case 'done':
+      return {
+        tone: 'solved',
+        title: run.outcome === 'line-done' ? 'Линия пройдена!' : 'Дебют пройден!',
+      };
+    case 'error':
+      return { tone: 'error', title: 'Не удалось загрузить позицию теории' };
+  }
+}
+
+function OpeningCards({ trainer }: TheoryPanelProps) {
+  const info = trainer.info as TheoryInfo;
+  return (
+    <div className="field">
+      <div className="field__label">Дебют</div>
+      <div className="opening-switch" role="group" aria-label="Дебют">
+        {info.openings.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`opening-card${item.id === trainer.opening?.id ? ' opening-card--active' : ''}`}
+            aria-pressed={item.id === trainer.opening?.id}
+            onClick={() => trainer.selectOpening(item.id)}
+          >
+            <span className="opening-card__title">{item.title}</span>
+            <span className="opening-card__meta">
+              за {item.ourColor === 'black' ? 'чёрных' : 'белых'} · {item.lines.length} линий
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ModeSwitch({ trainer }: TheoryPanelProps) {
+  const modes: { id: TheoryMode; title: string }[] = [
+    { id: 'opponent', title: 'Соперник' },
+    { id: 'lines', title: 'Линии' },
+  ];
+  return (
+    <div className="field">
+      <div className="field__label">Режим</div>
+      <div className="segmented segmented--2" role="group" aria-label="Режим тренажёра">
+        {modes.map((mode) => (
+          <button
+            key={mode.id}
+            type="button"
+            className={`segmented__btn${trainer.run.mode === mode.id ? ' segmented__btn--active' : ''}`}
+            aria-pressed={trainer.run.mode === mode.id}
+            onClick={() => trainer.selectMode(mode.id)}
+          >
+            {mode.title}
+          </button>
+        ))}
+      </div>
+      <p className="motif-desc">
+        {trainer.run.mode === 'opponent'
+          ? 'Соперник отвечает популярным книжным ходом, а вы ищете ход по теории. Засчитывается любой книжный ход, главный — самый частый.'
+          : 'Проходите линии дебюта ход в ход: ответы соперника играются сами, а подсказка показывает ожидаемый ход.'}
+      </p>
+    </div>
+  );
+}
+
+function LinePicker({ trainer }: TheoryPanelProps) {
+  const opening = trainer.opening;
+  if (!opening) return null;
+  return (
+    <div className="field">
+      <div className="field__label">Линия</div>
+      <div className="theory-lines" role="group" aria-label="Линии дебюта">
+        {opening.lines.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            title={item.san.join(' ')}
+            className={`line-option${item.id === trainer.line?.id ? ' line-option--active' : ''}`}
+            aria-pressed={item.id === trainer.line?.id}
+            onClick={() => trainer.selectLine(item.id)}
+          >
+            <span className="line-option__num">{item.id === 'main' ? '★' : index + 1}</span>
+            <span className="line-option__title">{item.title}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function HintBlock({ trainer }: TheoryPanelProps) {
+  const { run, line } = trainer;
+  if (run.phase !== 'our-turn') return null;
+  if (!run.hintOpen) {
+    return <p className="theory-hint-closed">Подсказка скрыта — вспомните ход по теории сами.</p>;
+  }
+  if (run.mode === 'lines') {
+    if (!line) return null;
+    const expectedSan = line.san[run.step] ?? '';
+    return (
+      <div className="theory-hint" aria-label="Подсказка по теории">
+        <div className="theory-hint__title">Ход по линии</div>
+        <div className="theory-hint__best">
+          <span className="theory-hint__san">{expectedSan}</span>
+          <span className="theory-hint__tag theory-hint__tag--best">
+            ход {run.step + 1} из {line.moves.length}
+          </span>
+        </div>
+        <p className="theory-hint__note">Сыграйте этот ход — соперник ответит по линии сам.</p>
+      </div>
+    );
+  }
+  const moves = run.node?.moves ?? [];
+  if (moves.length === 0) return null;
+  return (
+    <div className="theory-hint" aria-label="Подсказка по теории">
+      <div className="theory-hint__title">Ходы по теории</div>
+      <ul className="theory-hint__moves">
+        {moves.map((move) => (
+          <li
+            key={move.uci}
+            className={`theory-hint__move${move.isBest ? ' theory-hint__move--best' : ''}`}
+          >
+            <span className="theory-hint__san">{move.san}</span>
+            <span
+              className={`theory-hint__tag${move.isBest ? ' theory-hint__tag--best' : ''}`}
+            >
+              {move.isBest ? 'лучший ход' : 'также по теории'}
+            </span>
+            <span
+              className="theory-hint__share"
+              title={`${move.games.toLocaleString('ru-RU')} партий`}
+            >
+              {formatShare(move.frequency)} партий
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="theory-hint__note">
+        Засчитывается любой из этих ходов; главный — самый популярный у сильных игроков.
+      </p>
+    </div>
+  );
+}
+
+export function TheoryPanel({ trainer }: TheoryPanelProps) {
+  const { info, opening, line, run, stats, ourColor, infoError, loadingInfo } = trainer;
+  const header = (
+    <h2 className="panel__title">
+      <span aria-hidden="true">📚</span> Теория дебютов
+    </h2>
+  );
+
+  if (!info || !opening) {
+    return (
+      <section className="panel panel--theory" aria-label="Теория дебютов">
+        {header}
+        {infoError ? (
+          <>
+            <div className="error-box" role="alert">
+              <span>{infoError}</span>
+            </div>
+            <div className="panel__actions">
+              <button type="button" className="btn btn--primary" onClick={trainer.retry}>
+                Повторить
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="motif-desc">{loadingInfo ? 'Загружаем книгу дебютов…' : 'Загружаем…'}</p>
+        )}
+      </section>
+    );
+  }
+
+  const status = statusView(trainer);
+  const isOurTurn = run.phase === 'our-turn';
+  const isDone = run.phase === 'done';
+  const isError = run.phase === 'error';
+  const playedSan = run.path.length > 0 ? sanSequence(opening.rootFen, run.path) : [];
+  const modeBadge = run.mode === 'lines' ? 'Линия' : 'Соперник';
+  const sideLabel = `За ${ourColor === 'black' ? 'чёрных' : 'белых'}`;
+  const lineIndex = line ? opening.lines.findIndex((item) => item.id === line.id) : -1;
+
+  return (
+    <section className="panel panel--theory" aria-label="Теория дебютов">
+      {header}
+
+      <OpeningCards trainer={trainer} />
+      <ModeSwitch trainer={trainer} />
+      {run.mode === 'lines' && <LinePicker trainer={trainer} />}
+
+      {isError && run.loadError && (
+        <div className="error-box" role="alert">
+          <span>{run.loadError}</span>
+        </div>
+      )}
+
+      <div
+        className={`status-card status-card--${status.tone}${run.phase === 'loading' || run.phase === 'opponent-turn' ? ' status-card--dim' : ''}`}
+        aria-live="polite"
+      >
+        <div className="puzzle-meta">
+          <span className="badge badge--accent">{opening.title}</span>
+          <span className="badge">{modeBadge}</span>
+          {run.mode === 'lines' && line && lineIndex >= 0 && (
+            <span className="badge">
+              Линия {lineIndex + 1} из {opening.lines.length}
+            </span>
+          )}
+          <span className="badge">{sideLabel}</span>
+        </div>
+        <div className="status-text">{status.title}</div>
+        {run.mode === 'lines' && run.lineTitle && !isDone && (
+          <div className="theory-line-title">{run.lineTitle}</div>
+        )}
+        {run.notice && <div className="theory-notice">{run.notice}</div>}
+        {isDone && playedSan.length > 0 && (
+          <div className="solution-line">{playedSan.join(' ')}</div>
+        )}
+        {isDone && (
+          <div className="theory-done-note">
+            {run.outcome === 'line-done'
+              ? `Линия пройдена за ${run.step} полуходов.`
+              : 'Партия вышла из дебюта по теории — соперник отклонился или линия закончилась.'}
+          </div>
+        )}
+      </div>
+
+      <HintBlock trainer={trainer} />
+
+      <div className="panel__actions">
+        {isError ? (
+          <button type="button" className="btn btn--primary" onClick={trainer.retry}>
+            Повторить
+          </button>
+        ) : isDone ? (
+          <>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={run.mode === 'lines' ? trainer.nextLine : trainer.restart}
+            >
+              {run.mode === 'lines' ? 'Следующая линия' : 'Пройти заново'}
+            </button>
+            {run.mode === 'lines' && (
+              <button type="button" className="btn btn--secondary" onClick={trainer.restart}>
+                Пройти линию заново
+              </button>
+            )}
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={trainer.restart}
+            disabled={loadingInfo || run.phase === 'loading'}
+          >
+            Начать заново
+          </button>
+        )}
+        {isOurTurn && (
+          <button
+            type="button"
+            className="btn btn--secondary"
+            aria-pressed={run.hintOpen}
+            onClick={trainer.toggleHint}
+          >
+            {run.hintOpen ? 'Скрыть подсказку' : 'Подсказка'}
+          </button>
+        )}
+      </div>
+
+      <div className="stats" aria-label="Статистика тренажёра теории">
+        <div className="stat">
+          <div className="stat__value">{stats.linesDone}</div>
+          <div className="stat__label">Пройдено</div>
+        </div>
+        <div className="stat">
+          <div className="stat__value">{stats.correctMoves}</div>
+          <div className="stat__label">Верных ходов</div>
+        </div>
+        <div className="stat">
+          <div className="stat__value">{stats.mistakes}</div>
+          <div className="stat__label">Ошибок</div>
+        </div>
+      </div>
+
+      <details className="theory">
+        <summary className="theory__summary">Главная линия и источник</summary>
+        <div className="theory__body">
+          <div className="theory__subtitle">Главная линия {opening.title.toLowerCase()}</div>
+          <p className="theory__text theory__text--line">{opening.mainLineSan ?? '—'}</p>
+          <p className="theory__text theory-source">
+            Статистика ходов: {sourceLabel(info.sources)}
+            {info.builtAt ? ` · книга собрана ${info.builtAt.slice(0, 10)}` : ''}.
+          </p>
+          <p className="theory__text theory-source">
+            Корневая позиция: {opening.rootLastMove ? 'после 1.e4' : 'начальная позиция'}.
+          </p>
+        </div>
+      </details>
+    </section>
+  );
+}

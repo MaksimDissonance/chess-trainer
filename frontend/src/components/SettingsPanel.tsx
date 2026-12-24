@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import type { Stats } from '../puzzle/status';
+import type { TheoryStats } from '../puzzle/theoryStats';
 
 interface SettingsPanelProps {
   tacticsStats: Stats;
   openingsStats: Stats;
+  theoryStats: TheoryStats;
   onResetStats: () => void;
   onResetPreferences: () => void;
 }
@@ -13,6 +15,7 @@ type ConfirmKind = 'stats' | 'prefs' | null;
 export function SettingsPanel({
   tacticsStats,
   openingsStats,
+  theoryStats,
   onResetStats,
   onResetPreferences,
 }: SettingsPanelProps) {
@@ -23,8 +26,8 @@ export function SettingsPanel({
       <section className="settings-card" aria-label="Статистика">
         <h2 className="settings-card__title">Статистика</h2>
         <p className="settings-card__text">
-          Счётчики решённых задач, ошибок и серии хранятся в этом браузере. У тактики и
-          дебютов они отдельные.
+          Счётчики решённых задач, ошибок и серии хранятся в этом браузере. У тактики, дебютов
+          и тренажёра теории они отдельные.
         </p>
         <div className="settings-stats">
           <div className="settings-stats__item">
@@ -55,12 +58,26 @@ export function SettingsPanel({
               </span>
             </div>
           </div>
+          <div className="settings-stats__item">
+            <div className="settings-stats__name">Теория дебютов</div>
+            <div className="settings-stats__nums">
+              <span>
+                Пройдено: <b>{theoryStats.linesDone}</b>
+              </span>
+              <span>
+                Верных ходов: <b>{theoryStats.correctMoves}</b>
+              </span>
+              <span>
+                Ошибок: <b>{theoryStats.mistakes}</b>
+              </span>
+            </div>
+          </div>
         </div>
 
         {confirm === 'stats' ? (
           <div className="confirm-row" role="group" aria-label="Подтверждение сброса статистики">
             <span className="confirm-row__text">
-              Обнулить решённые задачи, ошибки и серии в обоих разделах?
+              Обнулить решённые задачи, ошибки, серии и прогресс теории в обоих разделах?
             </span>
             <button
               type="button"
@@ -88,9 +105,10 @@ export function SettingsPanel({
       <section className="settings-card" aria-label="Настройки тренажёра">
         <h2 className="settings-card__title">Настройки тренажёра</h2>
         <p className="settings-card__text">
-          Диапазон рейтинга задач, выбранный тактический приём, дебют и ситуация. Сброс вернёт
-          значения по умолчанию: средняя сложность (рейтинг 1300–1899), все приёмы, французская
-          защита, все задачи.
+          Диапазон рейтинга задач, выбранный тактический приём, дебют и ситуация, а также
+          дебют, режим и линия тренажёра теории. Сброс вернёт значения по умолчанию: средняя
+          сложность (рейтинг 1300–1899), все приёмы, французская защита, все задачи, режим
+          «Соперник». Статистика при этом сохраняется.
         </p>
         {confirm === 'prefs' ? (
           <div className="confirm-row" role="group" aria-label="Подтверждение сброса настроек">

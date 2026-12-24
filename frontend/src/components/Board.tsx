@@ -119,6 +119,14 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
     });
     groundRef.current = ground;
 
+    // Chessground кеширует bounding rect доски и сбрасывает его только при resize/scroll.
+    // Если доска сдвинулась из-за перестройки вёрстки (например, появились вкладки
+    // раздела), клик до первого scroll попал бы в старые координаты. Сбрасываем кеш
+    // в capture-фазе до того, как chessground обработает нажатие.
+    const clearBoardBounds = () => ground.state.dom.bounds.clear();
+    host.addEventListener('mousedown', clearBoardBounds, true);
+    host.addEventListener('touchstart', clearBoardBounds, true);
+
     // Выбранная фигура хранится внутри chessground; зеркалим её в React-состояние,
     // чтобы рисовать кольца на своих фигурах, в которые упирается слон/ладья/ферзь.
     const syncSelected = () => {
@@ -133,6 +141,8 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
     document.addEventListener('touchend', syncSelected);
 
     return () => {
+      host.removeEventListener('mousedown', clearBoardBounds, true);
+      host.removeEventListener('touchstart', clearBoardBounds, true);
       host.removeEventListener('mousedown', syncSelected);
       host.removeEventListener('touchstart', syncSelected);
       document.removeEventListener('mouseup', syncSelected);

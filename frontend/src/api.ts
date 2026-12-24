@@ -68,6 +68,59 @@ export interface OpeningsMeta {
   difficulties: Difficulty[];
 }
 
+// ---------- Тренажёр теории дебютов ----------
+
+export interface TheoryMove {
+  uci: string;
+  san: string;
+  games: number;
+  frequency: number;
+  weight: number;
+  score: number | null;
+  isBest: boolean;
+}
+
+export interface TheoryLine {
+  id: string;
+  title: string;
+  moves: string[];
+  san: string[];
+}
+
+export interface TheoryOpening {
+  id: string;
+  title: string;
+  ourColor: PlayerColor;
+  rootFen: string;
+  rootLastMove: [string, string] | null;
+  nodes: number;
+  maxPly: number;
+  mainLineSan: string | null;
+  lines: TheoryLine[];
+}
+
+export interface TheoryInfo {
+  sources: string[];
+  builtAt: string | null;
+  openings: TheoryOpening[];
+}
+
+export interface TheoryNode {
+  opening: string;
+  openingTitle: string;
+  path: string;
+  fen: string;
+  ply: number;
+  ourColor: PlayerColor;
+  ourTurn: boolean;
+  terminal: boolean;
+  lastMove: [string, string] | null;
+  lastMoveSan: string | null;
+  totalGames: number;
+  openingName: string | null;
+  moves: TheoryMove[];
+}
+
 /** Переводит ошибку загрузки в понятное русское сообщение для панели/экрана ошибки. */
 export function describeError(error: unknown, fallback: string): string {
   if (error instanceof TypeError) {
@@ -150,4 +203,17 @@ export async function fetchNextOpeningPuzzle(params: {
   const response = await fetch(`/api/openings/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as Puzzle;
+}
+
+export async function fetchTheoryInfo(): Promise<TheoryInfo> {
+  const response = await fetch('/api/theory');
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as TheoryInfo;
+}
+
+export async function fetchTheoryNode(opening: string, path: string[]): Promise<TheoryNode> {
+  const query = new URLSearchParams({ opening, path: path.join(' ') });
+  const response = await fetch(`/api/theory/node?${query.toString()}`);
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as TheoryNode;
 }

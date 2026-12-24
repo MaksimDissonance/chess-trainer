@@ -13,12 +13,14 @@ import { OpeningsPanel } from './components/OpeningsPanel';
 import { PuzzlePanel } from './components/PuzzlePanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { Sidebar, type AppMode } from './components/Sidebar';
+import { TheoryPanel } from './components/TheoryPanel';
 import {
   DEFAULT_RATING_RANGE,
   normalizeRatingRange,
   type RatingRange,
 } from './puzzle/rating';
 import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
+import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STORAGE_MODE = 'trainer.mode';
@@ -31,6 +33,9 @@ const STORAGE_OPENING_RANGE_MIN = 'trainer.openingRatingMin';
 const STORAGE_OPENING_RANGE_MAX = 'trainer.openingRatingMax';
 const STATS_KEY_TACTICS = 'trainer.stats.tactics';
 const STATS_KEY_OPENINGS = 'trainer.stats.openings';
+const STORAGE_OPENINGS_TAB = 'trainer.openingsTab';
+
+type OpeningsTab = 'puzzles' | 'theory';
 
 function readSetting(key: string, fallback: string): string {
   try {
@@ -93,6 +98,18 @@ export default function App() {
     reload: reloadOpening,
     resetStats: resetOpeningStats,
   } = openingRunner;
+
+  // --- Подраздел «Теория» в «Дебютах» ---
+  const [openingsTab, setOpeningsTab] = useState<OpeningsTab>(() =>
+    readSetting(STORAGE_OPENINGS_TAB, 'puzzles') === 'theory' ? 'theory' : 'puzzles',
+  );
+  const theory = useTheoryTrainer();
+  const {
+    ensureLoaded: ensureTheoryLoaded,
+    resetStats: resetTheoryStats,
+    resetPreferences: resetTheoryPreferences,
+    handleMove: handleTheoryMove,
+  } = theory;
 
   const loadTactics = useCallback(
     (nextRange: RatingRange, nextMotif: string, options?: LoadOptions) => {
@@ -190,6 +207,16 @@ export default function App() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [mode, openings, fetchOpeningsData, openingRange, openingId, situationId]);
+
+  useEffect(() => {
+    if (mode === 'openings' && openingsTab === 'theory') ensureTheoryLoaded();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, openingsTab]);
+
+  const handleOpeningsTab = useCallback((tab: OpeningsTab) => {
+    setOpeningsTab(tab);
+    writeSetting(STORAGE_OPENINGS_TAB, tab);
+  }, []);
 
   const handleSelectMode = useCallback((next: AppMode) => {
     setMode(next);
@@ -307,7 +334,8 @@ export default function App() {
   const handleResetStats = useCallback(() => {
     resetTacticsStats();
     resetOpeningStats();
-  }, [resetTacticsStats, resetOpeningStats]);
+    resetTheoryStats();
+  }, [resetTacticsStats, resetOpeningStats, resetTheoryStats]);
 
   const handleResetPreferences = useCallback(() => {
     const defaults: RatingRange = { ...DEFAULT_RATING_RANGE };
@@ -324,23 +352,40 @@ export default function App() {
     // Сброс настроек не должен молча обнулять серию — перезагружаем ленты, сохраняя счётчики.
     loadTactics(defaults, 'any', { preserveStreak: true });
     void fetchOpeningsData(defaults, 'french', 'all', { preserveStreak: true });
-  }, [loadTactics, fetchOpeningsData]);
+    resetTheoryPreferences();
+  }, [loadTactics, fetchOpeningsData, resetTheoryPreferences]);
 
+  const isTheoryView = mode === 'openings' && openingsTab === 'theory';
   const activeRunner = mode === 'tactics' ? tactics : openingRunner;
   const activeSession = activeRunner.session;
-  const orientation = activeSession?.playerColor ?? 'white';
-  const boardFen = activeRunner.revealFrame?.fen ?? activeSession?.fen ?? START_FEN;
-  const boardLastMove = activeRunner.revealFrame
-    ? activeRunner.revealFrame.lastMove
-    : (activeSession?.lastMove ?? null);
-  const movableColor =
-    activeSession &&
-    activeSession.phase === 'player' &&
-    !activeRunner.revealFrame &&
-    !activeRunner.loading &&
-    !activeRunner.revealing
+  const orientation = isTheoryView
+    ? theory.ourColor
+    : (activeSession?.playerColor ?? 'white');
+  const boardFen = isTheoryView
+    ? theory.fen
+    : (activeRunner.revealFrame?.fen ?? activeSession?.fen ?? START_FEN);
+  const boardLastMove = isTheoryView
+    ? theory.lastMove
+    : activeRunner.revealFrame
+      ? activeRunner.revealFrame.lastMove
+      : (activeSession?.lastMove ?? null);
+  const boardWrongSquares = isTheoryView
+    ? theory.wrongSquares
+    : activeRunner.revealFrame
+      ? null
+      : (activeSession?.wrongSquares ?? null);
+  const movableColor = isTheoryView
+    ? theory.phase === 'our-turn'
+      ? theory.ourColor
+      : undefined
+    : activeSession &&
+        activeSession.phase === 'player' &&
+        !activeRunner.revealFrame &&
+        !activeRunner.loading &&
+        !activeRunner.revealing
       ? activeSession.playerColor
       : undefined;
+  const handleBoardMove = isTheoryView ? handleTheoryMove : activeRunner.handleMove;
 
   const fatalError = mode === 'tactics' ? metaError : null;
   const title =
@@ -349,7 +394,9 @@ export default function App() {
     mode === 'tactics'
       ? `Тактика · база Lichess${meta ? ` · ${meta.motifs.length} приёмов` : ''}`
       : mode === 'openings'
-        ? 'Французская защита и лондонская система · теория и типовые задачи'
+        ? isTheoryView
+          ? 'Тренажёр теории: французская защита и лондонская система'
+          : 'Французская защита и лондонская система · теория и типовые задачи'
         : 'Статистика и сброс настроек тренажёра';
 
   return (
@@ -365,6 +412,7 @@ export default function App() {
           <SettingsPanel
             tacticsStats={tactics.stats}
             openingsStats={openingRunner.stats}
+            theoryStats={theory.stats}
             onResetStats={handleResetStats}
             onResetPreferences={handleResetPreferences}
           />
@@ -381,6 +429,29 @@ export default function App() {
               </div>
             )}
 
+            {!fatalError && mode === 'openings' && (
+              <div className="tabs" role="tablist" aria-label="Подразделы дебютов">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={openingsTab === 'puzzles'}
+                  className={`tabs__btn${openingsTab === 'puzzles' ? ' tabs__btn--active' : ''}`}
+                  onClick={() => handleOpeningsTab('puzzles')}
+                >
+                  Задачи
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={openingsTab === 'theory'}
+                  className={`tabs__btn${openingsTab === 'theory' ? ' tabs__btn--active' : ''}`}
+                  onClick={() => handleOpeningsTab('theory')}
+                >
+                  Теория
+                </button>
+              </div>
+            )}
+
             {!fatalError && (
               <div className="content">
                 <section className="board-column" aria-label="Шахматная доска">
@@ -389,10 +460,8 @@ export default function App() {
                     orientation={orientation}
                     movableColor={movableColor}
                     lastMove={boardLastMove}
-                    wrongSquares={
-                      activeRunner.revealFrame ? null : (activeSession?.wrongSquares ?? null)
-                    }
-                    onMove={activeRunner.handleMove}
+                    wrongSquares={boardWrongSquares}
+                    onMove={handleBoardMove}
                   />
                 </section>
 
@@ -414,6 +483,8 @@ export default function App() {
                       onRetry={handleTacticsRetry}
                     />
                   )
+                ) : isTheoryView ? (
+                  <TheoryPanel trainer={theory} />
                 ) : openings ? (
                   <OpeningsPanel
                     meta={openings}
