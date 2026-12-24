@@ -45,3 +45,33 @@ class PuzzleOut(ApiModel):
     difficulty: str
     side_to_move: str
     game_url: str | None
+
+
+class SituationOut(ApiModel):
+    id: str
+    title: str
+    description: str
+    count: int
+    counts: dict[str, int]
+
+
+class OpeningOut(ApiModel):
+    id: str
+    title: str
+    eco: str
+    moves: str
+    summary: str
+    ideas: list[str]
+    lines: list[str]
+    situations: list[SituationOut]
+
+
+class OpeningsOut(ApiModel):
+    openings: list[OpeningOut]
+
+
+class OpeningPuzzleOut(PuzzleOut):
+    opening_id: str
+    opening_title: str
+    situation_id: str
+    situation_title: str

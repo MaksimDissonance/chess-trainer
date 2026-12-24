@@ -17,6 +17,7 @@ from .config import (
     MOTIF_IDS,
     WINNING_THEMES,
 )
+from .openings import INDEXED_SITUATIONS, situation_key
 
 HEADER = [
     "PuzzleId",
@@ -62,6 +63,21 @@ CREATE TABLE training_counts(
     n INTEGER NOT NULL,
     PRIMARY KEY (motif, difficulty)
 ) WITHOUT ROWID;
+
+CREATE TABLE opening_training(
+    situation TEXT NOT NULL,
+    difficulty TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    PRIMARY KEY (situation, difficulty, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE opening_counts(
+    situation TEXT NOT NULL,
+    difficulty TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY (situation, difficulty)
+) WITHOUT ROWID;
 """
 
 
@@ -71,6 +87,7 @@ class ImportStats:
     bad_rows: int
     eligible: int
     motif_rows: int
+    opening_rows: int
 
 
 def _difficulty_for(rating: int) -> str | None:
@@ -92,10 +109,12 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
     if tmp_path.exists():
         tmp_path.unlink()
 
-    total = bad = eligible = motif_rows = 0
+    total = bad = eligible = motif_rows = opening_rows = 0
     counters: dict[tuple[str, str], int] = {}
+    opening_counters: dict[tuple[str, str], int] = {}
     puzzles_batch: list[tuple] = []
     training_batch: list[tuple] = []
+    opening_batch: list[tuple] = []
 
     decompressor = zstandard.ZstdDecompressor()
     con = sqlite3.connect(tmp_path)
@@ -134,10 +153,19 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
                 if not (themes_set & WINNING_THEMES):
                     continue
                 found = [m for m in MOTIF_IDS if m in themes_set]
-                if not found:
+                opening_tags = raw[9].split()
+                matched = (
+                    [
+                        situation_key(opening_id, situation.id)
+                        for opening_id, situation in INDEXED_SITUATIONS
+                        if situation.matches(set(opening_tags), themes_set)
+                    ]
+                    if opening_tags
+                    else []
+                )
+                if not found and not matched:
                     continue
 
-                eligible += 1
                 puzzle_id = raw[0]
                 puzzles_batch.append(
                     (
@@ -150,28 +178,43 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
                         nb_plays,
                         " ".join(themes),
                         raw[8],
-                        raw[9],
+                        " ".join(opening_tags),
                     )
                 )
-                for motif in (*found, ANY_MOTIF):
-                    key = (motif, difficulty)
-                    seq = counters.get(key, 0)
-                    counters[key] = seq + 1
-                    training_batch.append((motif, difficulty, seq, puzzle_id))
-                    motif_rows += 1
+                if found:
+                    eligible += 1
+                    for motif in (*found, ANY_MOTIF):
+                        key = (motif, difficulty)
+                        seq = counters.get(key, 0)
+                        counters[key] = seq + 1
+                        training_batch.append((motif, difficulty, seq, puzzle_id))
+                        motif_rows += 1
+                for situation in matched:
+                    key = (situation, difficulty)
+                    seq = opening_counters.get(key, 0)
+                    opening_counters[key] = seq + 1
+                    opening_batch.append((situation, difficulty, seq, puzzle_id))
+                    opening_rows += 1
 
                 if len(puzzles_batch) >= BATCH_SIZE:
                     con.executemany("INSERT INTO puzzles VALUES (?,?,?,?,?,?,?,?,?,?)", puzzles_batch)
                     con.executemany("INSERT INTO training VALUES (?,?,?,?)", training_batch)
+                    con.executemany("INSERT INTO opening_training VALUES (?,?,?,?)", opening_batch)
                     puzzles_batch.clear()
                     training_batch.clear()
+                    opening_batch.clear()
 
         if puzzles_batch:
             con.executemany("INSERT INTO puzzles VALUES (?,?,?,?,?,?,?,?,?,?)", puzzles_batch)
             con.executemany("INSERT INTO training VALUES (?,?,?,?)", training_batch)
+            con.executemany("INSERT INTO opening_training VALUES (?,?,?,?)", opening_batch)
         con.executemany(
             "INSERT INTO training_counts VALUES (?,?,?)",
             [(motif, difficulty, n) for (motif, difficulty), n in counters.items()],
+        )
+        con.executemany(
+            "INSERT INTO opening_counts VALUES (?,?,?)",
+            [(situation, difficulty, n) for (situation, difficulty), n in opening_counters.items()],
         )
         con.commit()
     except Exception:
@@ -182,4 +225,10 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
     con.close()
 
     os.replace(tmp_path, db_path)
-    return ImportStats(total_rows=total, bad_rows=bad, eligible=eligible, motif_rows=motif_rows)
+    return ImportStats(
+        total_rows=total,
+        bad_rows=bad,
+        eligible=eligible,
+        motif_rows=motif_rows,
+        opening_rows=opening_rows,
+    )

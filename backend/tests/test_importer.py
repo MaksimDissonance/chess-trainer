@@ -8,8 +8,30 @@ import zstandard
 from app.importer import HEADER, import_puzzles
 
 
-def _row(pid, themes, rating, popularity, plays, columns=11, fen="8/8/8/8/8/8/8/K6k w - - 0 1", moves="a1a2"):
-    row = [pid, fen, moves, str(rating), "80", str(popularity), str(plays), themes, "https://lichess.org/x", "", ""]
+def _row(
+    pid,
+    themes,
+    rating,
+    popularity,
+    plays,
+    columns=11,
+    fen="8/8/8/8/8/8/8/K6k w - - 0 1",
+    moves="a1a2",
+    openings="",
+):
+    row = [
+        pid,
+        fen,
+        moves,
+        str(rating),
+        "80",
+        str(popularity),
+        str(plays),
+        themes,
+        "https://lichess.org/x",
+        openings,
+        "",
+    ]
     return row[:columns]
 
 
@@ -35,34 +57,81 @@ def sample_zst(tmp_path):
         _row("E", "advantage fork", 1000, 90, 19),    # мало попыток
         _row("F", "endgame short", 1000, 90, 100),    # нет выигрышной темы и приёма
         _row("G", "advantage fork", 450, 90, 100),    # вне диапазонов рейтинга
-        _row("H", "mate mateIn1", 1000, 90, 100),     # нет приёма из 10
+        _row("H", "mate mateIn1", 1000, 90, 100),     # нет приёма из 10 и не дебют
         _row("I", "advantage fork", 1000, 90, 100, columns=5),  # битая строка: мало колонок
         bad_rating,
         bad_plays,
+        # Дебютные задачи:
+        # L: французская (Вейнваль) + приём fork + kingsideAttack → medium;
+        #    тренировка: fork, any; дебюты: french_all, french_winawer, french_attack
+        _row(
+            "L",
+            "advantage fork kingsideAttack",
+            1500,
+            90,
+            100,
+            openings="French_Defense French_Defense_Winawer_Variation",
+        ),
+        # M: лондонская (классическая), без приёмов из 10 → только дебютный индекс:
+        #    london_all, london_classic
+        _row(
+            "M",
+            "crushing mate",
+            800,
+            85,
+            40,
+            openings="Queens_Pawn_Game Queens_Pawn_Game_London_System",
+        ),
+        # N: London_System, без приёмов из 10 → london_all, london_classic, london_mates, london_sacrifice
+        _row("N", "mate mateIn1 sacrifice", 2000, 90, 50, openings="London_System"),
+        # O: популярность ниже порога → не попадает никуда
+        _row(
+            "O",
+            "advantage fork kingsideAttack",
+            1500,
+            50,
+            100,
+            openings="French_Defense French_Defense_Winawer_Variation",
+        ),
     ]
     path = tmp_path / "puzzles.csv.zst"
     write_zst(path, rows)
     return path
 
 
+EXPECTED_OPENING_COUNTS = {
+    ("french_all", "medium"): 1,
+    ("french_winawer", "medium"): 1,
+    ("french_attack", "medium"): 1,
+    ("london_all", "easy"): 1,
+    ("london_classic", "easy"): 1,
+    ("london_all", "hard"): 1,
+    ("london_classic", "hard"): 1,
+    ("london_mates", "hard"): 1,
+    ("london_sacrifice", "hard"): 1,
+}
+
+
 def test_import_counts_and_tables(sample_zst, tmp_path):
     db = tmp_path / "puzzles.sqlite"
     stats = import_puzzles(sample_zst, db)
 
-    assert stats.total_rows == 8
+    assert stats.total_rows == 12
     assert stats.bad_rows == 3  # мало колонок + нечисловой рейтинг + нечисловые попытки
-    assert stats.eligible == 3
-    assert stats.motif_rows == 7  # A: fork+any, B: pin+any, C: fork+pin+any
+    assert stats.eligible == 4  # A, B, C, L
+    assert stats.motif_rows == 9  # A: fork+any, B: pin+any, C: fork+pin+any, L: fork+any
+    assert stats.opening_rows == 9
 
     con = sqlite3.connect(db)
     try:
-        assert [r[0] for r in con.execute("SELECT id FROM puzzles ORDER BY id")] == ["A", "B", "C"]
+        assert [r[0] for r in con.execute("SELECT id FROM puzzles ORDER BY id")] == ["A", "B", "C", "L", "M", "N"]
         counts = {(m, d): n for m, d, n in con.execute("SELECT motif, difficulty, n FROM training_counts")}
         assert counts == {
             ("fork", "easy"): 1,
             ("any", "easy"): 1,
             ("pin", "medium"): 1,
-            ("any", "medium"): 1,
+            ("any", "medium"): 2,
+            ("fork", "medium"): 1,
             ("fork", "hard"): 1,
             ("pin", "hard"): 1,
             ("any", "hard"): 1,
@@ -73,12 +142,38 @@ def test_import_counts_and_tables(sample_zst, tmp_path):
             ("any", "easy", 0): "A",
             ("pin", "medium", 0): "B",
             ("any", "medium", 0): "B",
+            ("fork", "medium", 0): "L",
+            ("any", "medium", 1): "L",
             ("fork", "hard", 0): "C",
             ("pin", "hard", 0): "C",
             ("any", "hard", 0): "C",
         }
+
+        opening_counts = {
+            (s, d): n for s, d, n in con.execute("SELECT situation, difficulty, n FROM opening_counts")
+        }
+        assert opening_counts == EXPECTED_OPENING_COUNTS
+        opening_rows = {
+            (s, d, seq): pid
+            for s, d, seq, pid in con.execute("SELECT situation, difficulty, seq, puzzle_id FROM opening_training")
+        }
+        assert opening_rows == {
+            ("french_all", "medium", 0): "L",
+            ("french_winawer", "medium", 0): "L",
+            ("french_attack", "medium", 0): "L",
+            ("london_all", "easy", 0): "M",
+            ("london_classic", "easy", 0): "M",
+            ("london_all", "hard", 0): "N",
+            ("london_classic", "hard", 0): "N",
+            ("london_mates", "hard", 0): "N",
+            ("london_sacrifice", "hard", 0): "N",
+        }
+
         puzzle = con.execute("SELECT rating, rd, popularity, nb_plays, themes, game_url FROM puzzles WHERE id='C'").fetchone()
         assert puzzle == (2000, 80, 80, 20, "mate mateIn2 fork pin", "https://lichess.org/x")
+        assert con.execute("SELECT opening_tags FROM puzzles WHERE id='L'").fetchone()[0] == (
+            "French_Defense French_Defense_Winawer_Variation"
+        )
     finally:
         con.close()
 
@@ -91,8 +186,9 @@ def test_import_is_idempotent(sample_zst, tmp_path):
     assert first == second
     con = sqlite3.connect(db)
     try:
-        assert con.execute("SELECT COUNT(*) FROM puzzles").fetchone()[0] == 3
-        assert con.execute("SELECT COUNT(*) FROM training").fetchone()[0] == 7
+        assert con.execute("SELECT COUNT(*) FROM puzzles").fetchone()[0] == 6
+        assert con.execute("SELECT COUNT(*) FROM training").fetchone()[0] == 9
+        assert con.execute("SELECT COUNT(*) FROM opening_training").fetchone()[0] == 9
     finally:
         con.close()
 

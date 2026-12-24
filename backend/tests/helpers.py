@@ -9,6 +9,7 @@ from app.importer import HEADER, import_puzzles
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 SAMPLE = json.loads((FIXTURES_DIR / "sample_puzzles.json").read_text(encoding="utf-8"))
+OPENING_SAMPLE = json.loads((FIXTURES_DIR / "opening_puzzles.json").read_text(encoding="utf-8"))
 
 
 def write_puzzles_zst(path: Path, puzzles: list[dict]) -> None:
