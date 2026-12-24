@@ -37,6 +37,17 @@ export interface Puzzle {
   gameUrl: string | null;
 }
 
+/** Переводит ошибку загрузки в понятное русское сообщение для панели/экрана ошибки. */
+export function describeError(error: unknown, fallback: string): string {
+  if (error instanceof TypeError) {
+    return `${fallback}: нет связи с сервером. Проверьте, что backend запущен на порту 8000.`;
+  }
+  if (error instanceof Error && error.message) {
+    return `${fallback}: ${error.message}`;
+  }
+  return fallback;
+}
+
 async function errorFrom(response: Response): Promise<Error> {
   let detail = `Ошибка сервера (${response.status})`;
   try {

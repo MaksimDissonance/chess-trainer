@@ -96,6 +96,14 @@ def test_exclude_is_respected_when_pool_has_two_puzzles(tmp_path):
         )
         assert response.status_code == 200
         assert response.json()["id"] == second
+    # Исключены обе задачи выборки из двух — сервер отвечает 200 одной из них, а не 404
+    for _ in range(25):
+        response = client.get(
+            "/api/puzzles/next",
+            params={"motif": "any", "difficulty": "easy", "exclude": f"{first},{second}"},
+        )
+        assert response.status_code == 200
+        assert response.json()["id"] in {first, second}
 
 
 def test_exclude_is_respected_when_pool_is_large(client):

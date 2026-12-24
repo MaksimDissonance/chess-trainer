@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchMeta, fetchNextPuzzle, type Meta } from './api';
+import { describeError, fetchMeta, fetchNextPuzzle, type Meta } from './api';
 import { Board } from './components/Board';
 import { PuzzlePanel, type Stats } from './components/PuzzlePanel';
 import { Sidebar } from './components/Sidebar';
@@ -104,7 +104,7 @@ export default function App() {
         setLoading(false);
       } catch (error) {
         if (runId !== runIdRef.current) return;
-        setLoadError(error instanceof Error ? error.message : 'Не удалось загрузить задачу');
+        setLoadError(describeError(error, 'Не удалось загрузить задачу'));
         setLoading(false);
       }
     },
@@ -127,9 +127,7 @@ export default function App() {
       setMotif(validMotif);
       void loadPuzzle(validDifficulty, validMotif);
     } catch (error) {
-      setMetaError(
-        error instanceof Error ? error.message : 'Не удалось загрузить настройки тренажёра',
-      );
+      setMetaError(describeError(error, 'Не удалось загрузить настройки тренажёра'));
     }
   }, [difficulty, motif, loadPuzzle]);
 
@@ -270,8 +268,7 @@ export default function App() {
         {metaError ? (
           <div className="fatal-error">
             <div className="error-box" role="alert">
-              Не удалось подключиться к серверу задач: {metaError}. Проверьте, что backend запущен
-              на порту 8000.
+              {metaError}
             </div>
             <button type="button" className="btn btn--primary" onClick={() => void boot()}>
               Повторить

@@ -23,6 +23,10 @@ def write_zst(path, rows, header=HEADER):
 
 @pytest.fixture
 def sample_zst(tmp_path):
+    bad_rating = _row("J", "advantage fork", 1000, 90, 100)
+    bad_rating[3] = "abc"  # нечисловой рейтинг
+    bad_plays = _row("K", "advantage fork", 1000, 90, 100)
+    bad_plays[6] = "xyz"  # нечисловое число попыток
     rows = [
         _row("A", "advantage fork", 1000, 90, 100),   # easy: fork, any
         _row("B", "crushing pin", 1500, 85, 50),      # medium: pin, any
@@ -32,7 +36,9 @@ def sample_zst(tmp_path):
         _row("F", "endgame short", 1000, 90, 100),    # нет выигрышной темы и приёма
         _row("G", "advantage fork", 450, 90, 100),    # вне диапазонов рейтинга
         _row("H", "mate mateIn1", 1000, 90, 100),     # нет приёма из 10
-        _row("I", "advantage fork", 1000, 90, 100, columns=5),  # битая строка
+        _row("I", "advantage fork", 1000, 90, 100, columns=5),  # битая строка: мало колонок
+        bad_rating,
+        bad_plays,
     ]
     path = tmp_path / "puzzles.csv.zst"
     write_zst(path, rows)
@@ -44,7 +50,7 @@ def test_import_counts_and_tables(sample_zst, tmp_path):
     stats = import_puzzles(sample_zst, db)
 
     assert stats.total_rows == 8
-    assert stats.bad_rows == 1
+    assert stats.bad_rows == 3  # мало колонок + нечисловой рейтинг + нечисловые попытки
     assert stats.eligible == 3
     assert stats.motif_rows == 7  # A: fork+any, B: pin+any, C: fork+pin+any
 
