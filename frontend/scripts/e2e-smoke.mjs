@@ -186,13 +186,23 @@ try {
   assert(stats[2] === 0, `серия должна сброситься в 0, стала ${stats[2]}`);
   log(`показано решение, статистика ${stats.join('/')}`);
 
-  // 6. Смена сложности и приёма сразу грузит новую задачу с новыми параметрами.
+  // 6. Пресеты сложности и произвольный диапазон рейтинга сразу грузят новую задачу.
+  const isRangedPuzzle = (response) =>
+    isNextPuzzleResponse(response) &&
+    response.url().includes('min_rating=') &&
+    response.url().includes('max_rating=');
+
   const easyResponse = page.waitForResponse(
-    (response) => isNextPuzzleResponse(response) && response.url().includes('difficulty=easy'),
+    (response) =>
+      isRangedPuzzle(response) &&
+      response.url().includes('min_rating=600') &&
+      response.url().includes('max_rating=1299'),
   );
   await page.getByRole('button', { name: 'Лёгкая', exact: true }).click();
   const easyPuzzle = await (await easyResponse).json();
   assert(easyPuzzle.difficulty === 'easy', 'вернулась задача не лёгкой сложности');
+  assert(easyPuzzle.rating >= 600 && easyPuzzle.rating <= 1299, 'рейтинг задачи вне 600–1299');
+
   const forkResponse = page.waitForResponse(
     (response) => isNextPuzzleResponse(response) && response.url().includes('motif=fork'),
   );
@@ -201,7 +211,36 @@ try {
   assert(forkPuzzle.motif === 'fork', 'вернулась задача не на вилку');
   await page.locator('.status-card--player').waitFor();
   assert((await page.locator('.badge--accent').innerText()).trim() === 'Вилка', 'бейдж приёма не обновился');
-  log(`фильтры: easy=${easyPuzzle.id}, fork=${forkPuzzle.id}, бейдж «Вилка»`);
+  log(`фильтры: easy=${easyPuzzle.id} (${easyPuzzle.rating}), fork=${forkPuzzle.id} (${forkPuzzle.rating}), бейдж «Вилка»`);
+
+  // произвольный диапазон рейтинга через селекты «от» / «до»
+  const widenResponse = page.waitForResponse(
+    (response) =>
+      isRangedPuzzle(response) &&
+      response.url().includes('min_rating=600') &&
+      response.url().includes('max_rating=1700'),
+  );
+  await page.getByLabel('Максимальный рейтинг задачи').selectOption('1700');
+  const widenPuzzle = await (await widenResponse).json();
+  assert(widenPuzzle.rating >= 600 && widenPuzzle.rating <= 1700, 'рейтинг вне 600–1700');
+
+  const customResponse = page.waitForResponse(
+    (response) =>
+      isRangedPuzzle(response) &&
+      response.url().includes('min_rating=1500') &&
+      response.url().includes('max_rating=1700'),
+  );
+  await page.getByLabel('Минимальный рейтинг задачи').selectOption('1500');
+  const customPuzzle = await (await customResponse).json();
+  assert(customPuzzle.rating >= 1500 && customPuzzle.rating <= 1700, 'рейтинг вне 1500–1700');
+  assert(customPuzzle.motif === 'fork', 'при смене рейтинга потерялся выбранный приём');
+  await page.waitForFunction(
+    () => document.querySelector('.rating-row__hint')?.textContent?.trim() === 'свой диапазон',
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.segmented__btn--active').count()) === 0, 'пресет не должен быть активен для своего диапазона');
+  log(`свой рейтинг: ${customPuzzle.id} (${customPuzzle.rating}, диапазон 1500–1700)`);
 
   if (SCREENSHOT_PATH) {
     await page.screenshot({ path: SCREENSHOT_PATH, fullPage: false });
@@ -431,6 +470,62 @@ try {
   stats = await statValues();
   assert(stats.join('/') === '3/2/1', `статистика тактики изменилась после дебютов: ${stats.join('/')}`);
   log('возврат в «Задачи»: тактическая лента и статистика 3/2/1 на месте');
+
+  // 10. Настройки: статистика обоих разделов, подтверждение и сброс; сброс предпочтений.
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.topbar__title')?.textContent?.trim() === 'Настройки',
+    null,
+    { timeout: 3000 },
+  );
+  const settingsItems = await page.locator('.settings-stats__item').allInnerTexts();
+  // text-transform: uppercase делает innerText заголовков ЗАДАЧИ/ДЕБЮТЫ — сравниваем без учёта регистра
+  assert(
+    /задачи[\s\S]*решено:\s*3[\s\S]*ошибок:\s*2[\s\S]*серия:\s*1/i.test(settingsItems[0]),
+    `в настройках неверная статистика тактики: ${JSON.stringify(settingsItems[0])}`,
+  );
+  assert(
+    /дебюты[\s\S]*решено:\s*1[\s\S]*ошибок:\s*0[\s\S]*серия:\s*1/i.test(settingsItems[1]),
+    `в настройках неверная статистика дебютов: ${JSON.stringify(settingsItems[1])}`,
+  );
+
+  await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).click();
+  assert((await page.locator('.confirm-row__text').innerText()).includes('Обнулить'), 'нет подтверждения сброса статистики');
+  await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+  assert(await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).isVisible(), 'после отмены кнопка сброса пропала');
+  await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).click();
+  await page.getByRole('button', { name: 'Да, сбросить', exact: true }).click();
+  await page.waitForFunction(() => {
+    const items = Array.from(document.querySelectorAll('.settings-stats__item'));
+    return items.length === 2 && items.every((el) => /Решено:\s*0[\s\S]*Ошибок:\s*0[\s\S]*Серия:\s*0/.test(el.textContent ?? ''));
+  }, null, { timeout: 3000 });
+  log('настройки: статистика сброшена в обоих разделах (0/0/0)');
+
+  await page.getByRole('button', { name: 'Задачи', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.topbar__title')?.textContent?.trim() === 'Решать задачи',
+    null,
+    { timeout: 3000 },
+  );
+  stats = await statValues();
+  assert(stats.join('/') === '0/0/0', `после сброса статистика должна быть 0/0/0, получили ${stats.join('/')}`);
+  log('после сброса: тактика 0/0/0');
+
+  // сброс настроек возвращает среднюю сложность (1300–1899) и «Все приёмы»
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.getByRole('button', { name: 'Сбросить настройки', exact: true }).click();
+  await page.getByRole('button', { name: 'Да, сбросить', exact: true }).click();
+  await page.getByRole('button', { name: 'Задачи', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.segmented__btn--active')?.textContent?.trim() === 'Средняя' &&
+      document.querySelector('.chip--active')?.textContent?.trim() === 'Все приёмы',
+    null,
+    { timeout: 8000 },
+  );
+  assert((await page.getByLabel('Минимальный рейтинг задачи').inputValue()) === '1300', 'мин. рейтинг не сбросился к 1300');
+  assert((await page.getByLabel('Максимальный рейтинг задачи').inputValue()) === '1899', 'макс. рейтинг не сбросился к 1899');
+  log('сброс настроек: средняя сложность 1300–1899 и «Все приёмы» восстановлены');
 
   assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')}`);
   log('E2E SMOKE: OK');

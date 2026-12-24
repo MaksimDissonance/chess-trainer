@@ -1,4 +1,4 @@
-export type AppMode = 'tactics' | 'openings';
+export type AppMode = 'tactics' | 'openings' | 'settings';
 
 interface SidebarProps {
   mode: AppMode;
@@ -51,6 +51,17 @@ export function Sidebar({ mode, onSelectMode }: SidebarProps) {
           </span>
           Игра с ботом
           <span className="sidebar__badge">скоро</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar__item${mode === 'settings' ? ' sidebar__item--active' : ''}`}
+          aria-current={mode === 'settings' ? 'page' : undefined}
+          onClick={() => onSelectMode('settings')}
+        >
+          <span className="sidebar__item-icon" aria-hidden="true">
+            ⚙️
+          </span>
+          Настройки
         </button>
       </nav>
 

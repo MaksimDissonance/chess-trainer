@@ -11,6 +11,7 @@ import {
   type SessionState,
 } from './session';
 import type { Stats } from './status';
+import { EMPTY_STATS, clearStats, loadStats, saveStats } from './statsStorage';
 
 const OPPONENT_DELAY_MS = 400;
 const WRONG_DELAY_MS = 600;
@@ -33,6 +34,8 @@ export interface PuzzleRunner {
   reload: () => Promise<void>;
   handleMove: (from: string, to: string, promotion?: PromoPiece) => void;
   handleReveal: () => void;
+  /** Обнулить статистику раздела (решено, ошибок, серия) и очистить историю показанных задач. */
+  resetStats: () => void;
 }
 
 function delay(ms: number): Promise<void> {
@@ -46,13 +49,18 @@ function delay(ms: number): Promise<void> {
  * ответы соперника, показ решения и статистика сессии. Не зависит от разметки,
  * поэтому используется двумя независимыми раннерами (mode 'tactics' | 'openings').
  */
-export function usePuzzleRunner(): PuzzleRunner {
+export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   const [session, setSession] = useState<SessionState | null>(null);
   const [loading, setLoading] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const [revealFrame, setRevealFrame] = useState<RevealFrame | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [stats, setStats] = useState<Stats>({ solved: 0, mistakes: 0, streak: 0 });
+  // Статистика переживает перезагрузку страницы; сбрасывается в настройках.
+  const [stats, setStats] = useState<Stats>(() => loadStats(storageKey));
+
+  useEffect(() => {
+    saveStats(storageKey, stats);
+  }, [storageKey, stats]);
 
   const fetcherRef = useRef<PuzzleFetcher | null>(null);
   const recentRef = useRef<string[]>([]);
@@ -189,6 +197,13 @@ export function usePuzzleRunner(): PuzzleRunner {
     })();
   }, [clearTimer, loading, revealing]);
 
+  const resetStats = useCallback(() => {
+    clearStats(storageKey);
+    clearTimer();
+    recentRef.current = [];
+    setStats({ ...EMPTY_STATS });
+  }, [clearTimer, storageKey]);
+
   return {
     session,
     loading,
@@ -200,5 +215,6 @@ export function usePuzzleRunner(): PuzzleRunner {
     reload,
     handleMove,
     handleReveal,
+    resetStats,
   };
 }

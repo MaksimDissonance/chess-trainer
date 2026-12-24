@@ -32,9 +32,9 @@ const PROMO_ROLES: { role: PromoRole; pieceClass: string; label: string }[] = [
   { role: 'n', pieceClass: 'knight', label: 'Конь' },
 ];
 
-// Как на chess.com: ход ~150 мс с замедлением к концу (кривая ease-out патчится
-// в chessground скриптом scripts/patch-chessground.mjs).
-const MOVE_ANIMATION_MS = 150;
+// Плавный ход без резких старта и остановки: 300 мс, кривая ease-in-out sine
+// (патчится в chessground скриптом scripts/patch-chessground.mjs).
+const MOVE_ANIMATION_MS = 300;
 
 function squareToXY(square: string, orientation: BoardColor): { x: number; y: number } {
   const file = square.charCodeAt(0) - 97;

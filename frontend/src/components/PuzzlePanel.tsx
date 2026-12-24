@@ -1,17 +1,19 @@
 import type { Meta } from '../api';
+import type { RatingRange } from '../puzzle/rating';
 import type { SessionState } from '../puzzle/session';
 import { buildStatus, type Stats } from '../puzzle/status';
+import { RatingRangePicker } from './RatingRangePicker';
 
 interface PuzzlePanelProps {
   meta: Meta;
-  difficulty: string;
+  range: RatingRange;
   motif: string;
   session: SessionState | null;
   loading: boolean;
   revealing: boolean;
   loadError: string | null;
   stats: Stats;
-  onDifficulty: (id: string) => void;
+  onRange: (range: RatingRange) => void;
   onMotif: (id: string) => void;
   onNew: () => void;
   onReveal: () => void;
@@ -20,14 +22,14 @@ interface PuzzlePanelProps {
 
 export function PuzzlePanel({
   meta,
-  difficulty,
+  range,
   motif,
   session,
   loading,
   revealing,
   loadError,
   stats,
-  onDifficulty,
+  onRange,
   onMotif,
   onNew,
   onReveal,
@@ -53,22 +55,7 @@ export function PuzzlePanel({
         <span aria-hidden="true">🎯</span> Задачи
       </h2>
 
-      <div className="field">
-        <div className="field__label">Сложность</div>
-        <div className="segmented" role="group" aria-label="Сложность">
-          {meta.difficulties.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`segmented__btn${item.id === difficulty ? ' segmented__btn--active' : ''}`}
-              aria-pressed={item.id === difficulty}
-              onClick={() => onDifficulty(item.id)}
-            >
-              {item.title}
-            </button>
-          ))}
-        </div>
-      </div>
+      <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
 
       <div className="field">
         <div className="field__label">Тактический приём</div>

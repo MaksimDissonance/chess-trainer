@@ -11,16 +11,26 @@ import {
 import { Board } from './components/Board';
 import { OpeningsPanel } from './components/OpeningsPanel';
 import { PuzzlePanel } from './components/PuzzlePanel';
+import { SettingsPanel } from './components/SettingsPanel';
 import { Sidebar, type AppMode } from './components/Sidebar';
+import {
+  DEFAULT_RATING_RANGE,
+  normalizeRatingRange,
+  type RatingRange,
+} from './puzzle/rating';
 import { usePuzzleRunner } from './puzzle/usePuzzleRunner';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STORAGE_MODE = 'trainer.mode';
-const STORAGE_DIFFICULTY = 'trainer.difficulty';
 const STORAGE_MOTIF = 'trainer.motif';
+const STORAGE_RANGE_MIN = 'trainer.ratingMin';
+const STORAGE_RANGE_MAX = 'trainer.ratingMax';
 const STORAGE_OPENING = 'trainer.opening';
 const STORAGE_SITUATION = 'trainer.situation';
-const STORAGE_OPENING_DIFFICULTY = 'trainer.openingDifficulty';
+const STORAGE_OPENING_RANGE_MIN = 'trainer.openingRatingMin';
+const STORAGE_OPENING_RANGE_MAX = 'trainer.openingRatingMax';
+const STATS_KEY_TACTICS = 'trainer.stats.tactics';
+const STATS_KEY_OPENINGS = 'trainer.stats.openings';
 
 function readSetting(key: string, fallback: string): string {
   try {
@@ -38,19 +48,34 @@ function writeSetting(key: string, value: string): void {
   }
 }
 
+function readRatingRange(minKey: string, maxKey: string): RatingRange {
+  const min = Number.parseInt(readSetting(minKey, ''), 10);
+  const max = Number.parseInt(readSetting(maxKey, ''), 10);
+  if (Number.isFinite(min) && Number.isFinite(max)) return normalizeRatingRange(min, max);
+  return { ...DEFAULT_RATING_RANGE };
+}
+
+function writeRatingRange(minKey: string, maxKey: string, range: RatingRange): void {
+  writeSetting(minKey, String(range.min));
+  writeSetting(maxKey, String(range.max));
+}
+
 export default function App() {
-  const [mode, setMode] = useState<AppMode>(() =>
-    readSetting(STORAGE_MODE, 'tactics') === 'openings' ? 'openings' : 'tactics',
-  );
+  const [mode, setMode] = useState<AppMode>(() => {
+    const saved = readSetting(STORAGE_MODE, 'tactics');
+    return saved === 'openings' || saved === 'settings' ? saved : 'tactics';
+  });
 
   // --- Раздел «Задачи» (тактика) ---
   const [meta, setMeta] = useState<Meta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
-  const [difficulty, setDifficulty] = useState<string>(() => readSetting(STORAGE_DIFFICULTY, 'medium'));
+  const [range, setRange] = useState<RatingRange>(() =>
+    readRatingRange(STORAGE_RANGE_MIN, STORAGE_RANGE_MAX),
+  );
   const [motif, setMotif] = useState<string>(() => readSetting(STORAGE_MOTIF, 'any'));
   const bootedTacticsRef = useRef(false);
-  const tactics = usePuzzleRunner();
-  const { loadWith: loadTacticsWith, reload: reloadTactics } = tactics;
+  const tactics = usePuzzleRunner(STATS_KEY_TACTICS);
+  const { loadWith: loadTacticsWith, reload: reloadTactics, resetStats: resetTacticsStats } = tactics;
 
   // --- Раздел «Дебюты» ---
   const [openings, setOpenings] = useState<OpeningsMeta | null>(null);
@@ -58,16 +83,25 @@ export default function App() {
   const openingsRequestedRef = useRef(false);
   const [openingId, setOpeningId] = useState<string>(() => readSetting(STORAGE_OPENING, 'french'));
   const [situationId, setSituationId] = useState<string>(() => readSetting(STORAGE_SITUATION, 'all'));
-  const [openingDifficulty, setOpeningDifficulty] = useState<string>(() =>
-    readSetting(STORAGE_OPENING_DIFFICULTY, 'medium'),
+  const [openingRange, setOpeningRange] = useState<RatingRange>(() =>
+    readRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX),
   );
-  const openingRunner = usePuzzleRunner();
-  const { loadWith: loadOpeningWith, reload: reloadOpening } = openingRunner;
+  const openingRunner = usePuzzleRunner(STATS_KEY_OPENINGS);
+  const {
+    loadWith: loadOpeningWith,
+    reload: reloadOpening,
+    resetStats: resetOpeningStats,
+  } = openingRunner;
 
   const loadTactics = useCallback(
-    (nextDifficulty: string, nextMotif: string) => {
+    (nextRange: RatingRange, nextMotif: string) => {
       void loadTacticsWith((exclude) =>
-        fetchNextPuzzle({ difficulty: nextDifficulty, motif: nextMotif, exclude }),
+        fetchNextPuzzle({
+          motif: nextMotif,
+          minRating: nextRange.min,
+          maxRating: nextRange.max,
+          exclude,
+        }),
       );
     },
     [loadTacticsWith],
@@ -78,20 +112,20 @@ export default function App() {
     try {
       const metaData = await fetchMeta();
       setMeta(metaData);
-      const validDifficulty = metaData.difficulties.some((d) => d.id === difficulty)
-        ? difficulty
-        : 'medium';
+      const validRange = normalizeRatingRange(range.min, range.max);
       const validMotif =
         motif === metaData.anyMotif.id || metaData.motifs.some((m) => m.id === motif)
           ? motif
           : 'any';
-      setDifficulty(validDifficulty);
+      setRange(validRange);
       setMotif(validMotif);
-      loadTactics(validDifficulty, validMotif);
+      writeRatingRange(STORAGE_RANGE_MIN, STORAGE_RANGE_MAX, validRange);
+      writeSetting(STORAGE_MOTIF, validMotif);
+      loadTactics(validRange, validMotif);
     } catch (error) {
       setMetaError(describeError(error, 'Не удалось загрузить настройки тренажёра'));
     }
-  }, [difficulty, motif, loadTactics]);
+  }, [range, motif, loadTactics]);
 
   useEffect(() => {
     if (bootedTacticsRef.current) return;
@@ -100,57 +134,60 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchOpeningsData = useCallback(async () => {
-    openingsRequestedRef.current = true;
-    setOpeningsError(null);
-    try {
-      const data = await fetchOpenings();
-      setOpenings(data);
-      const opening = data.openings.find((o) => o.id === openingId) ?? data.openings[0];
-      const situation =
-        opening?.situations.find((s) => s.id === situationId) ?? opening?.situations[0];
-      const validDifficulty = data.difficulties.some((d) => d.id === openingDifficulty)
-        ? openingDifficulty
-        : (data.difficulties.find((d) => d.id === 'medium')?.id ?? 'medium');
-      if (!opening || !situation) return;
-      setOpeningId(opening.id);
-      setSituationId(situation.id);
-      setOpeningDifficulty(validDifficulty);
-      writeSetting(STORAGE_OPENING, opening.id);
-      writeSetting(STORAGE_SITUATION, situation.id);
-      writeSetting(STORAGE_OPENING_DIFFICULTY, validDifficulty);
-      void loadOpeningWith((exclude) =>
-        fetchNextOpeningPuzzle({
-          opening: opening.id,
-          situation: situation.id,
-          difficulty: validDifficulty,
-          exclude,
-        }),
-      );
-    } catch (error) {
-      setOpeningsError(describeError(error, 'Не удалось загрузить дебюты'));
-    }
-  }, [openingId, situationId, openingDifficulty, loadOpeningWith]);
+  const fetchOpeningsData = useCallback(
+    async (nextRange: RatingRange, wantOpening: string, wantSituation: string) => {
+      openingsRequestedRef.current = true;
+      setOpeningsError(null);
+      try {
+        const data = await fetchOpenings(nextRange);
+        setOpenings(data);
+        const opening = data.openings.find((o) => o.id === wantOpening) ?? data.openings[0];
+        const situation =
+          opening?.situations.find((s) => s.id === wantSituation) ?? opening?.situations[0];
+        if (!opening || !situation) return;
+        const validRange = normalizeRatingRange(nextRange.min, nextRange.max);
+        setOpeningId(opening.id);
+        setSituationId(situation.id);
+        setOpeningRange(validRange);
+        writeSetting(STORAGE_OPENING, opening.id);
+        writeSetting(STORAGE_SITUATION, situation.id);
+        writeRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX, validRange);
+        void loadOpeningWith((exclude) =>
+          fetchNextOpeningPuzzle({
+            opening: opening.id,
+            situation: situation.id,
+            minRating: validRange.min,
+            maxRating: validRange.max,
+            exclude,
+          }),
+        );
+      } catch (error) {
+        setOpeningsError(describeError(error, 'Не удалось загрузить дебюты'));
+      }
+    },
+    [loadOpeningWith],
+  );
 
   useEffect(() => {
     if (mode !== 'openings' || openings !== null || openingsRequestedRef.current) return undefined;
     // Запускаем загрузку из таймера, чтобы не менять состояние синхронно внутри эффекта.
     const timer = window.setTimeout(() => {
-      void fetchOpeningsData();
+      void fetchOpeningsData(openingRange, openingId, situationId);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [mode, openings, fetchOpeningsData]);
+  }, [mode, openings, fetchOpeningsData, openingRange, openingId, situationId]);
 
   const handleSelectMode = useCallback((next: AppMode) => {
     setMode(next);
     writeSetting(STORAGE_MODE, next);
   }, []);
 
-  const handleDifficulty = useCallback(
-    (id: string) => {
-      setDifficulty(id);
-      writeSetting(STORAGE_DIFFICULTY, id);
-      loadTactics(id, motif);
+  const handleRange = useCallback(
+    (nextRange: RatingRange) => {
+      const normalized = normalizeRatingRange(nextRange.min, nextRange.max);
+      setRange(normalized);
+      writeRatingRange(STORAGE_RANGE_MIN, STORAGE_RANGE_MAX, normalized);
+      loadTactics(normalized, motif);
     },
     [loadTactics, motif],
   );
@@ -159,9 +196,9 @@ export default function App() {
     (id: string) => {
       setMotif(id);
       writeSetting(STORAGE_MOTIF, id);
-      loadTactics(difficulty, id);
+      loadTactics(range, id);
     },
-    [loadTactics, difficulty],
+    [loadTactics, range],
   );
 
   const handleTacticsNew = useCallback(() => {
@@ -178,7 +215,7 @@ export default function App() {
 
   const handleOpening = useCallback(
     (nextOpeningId: string) => {
-      if (!openings) return;
+      if (!openings || nextOpeningId === openingId) return;
       const opening = openings.openings.find((o) => o.id === nextOpeningId);
       if (!opening) return;
       const situation = opening.situations[0];
@@ -191,62 +228,84 @@ export default function App() {
         fetchNextOpeningPuzzle({
           opening: opening.id,
           situation: situation.id,
-          difficulty: openingDifficulty,
+          minRating: openingRange.min,
+          maxRating: openingRange.max,
           exclude,
         }),
       );
     },
-    [openings, openingDifficulty, loadOpeningWith],
+    [openings, openingId, openingRange, loadOpeningWith],
   );
 
   const handleSituation = useCallback(
     (nextSituationId: string) => {
+      if (nextSituationId === situationId) return;
       setSituationId(nextSituationId);
       writeSetting(STORAGE_SITUATION, nextSituationId);
       void loadOpeningWith((exclude) =>
         fetchNextOpeningPuzzle({
           opening: openingId,
           situation: nextSituationId,
-          difficulty: openingDifficulty,
+          minRating: openingRange.min,
+          maxRating: openingRange.max,
           exclude,
         }),
       );
     },
-    [openingId, openingDifficulty, loadOpeningWith],
+    [openingId, situationId, openingRange, loadOpeningWith],
   );
 
-  const handleOpeningDifficulty = useCallback(
-    (nextDifficulty: string) => {
-      setOpeningDifficulty(nextDifficulty);
-      writeSetting(STORAGE_OPENING_DIFFICULTY, nextDifficulty);
-      void loadOpeningWith((exclude) =>
-        fetchNextOpeningPuzzle({
-          opening: openingId,
-          situation: situationId,
-          difficulty: nextDifficulty,
-          exclude,
-        }),
-      );
+  const handleOpeningRange = useCallback(
+    (nextRange: RatingRange) => {
+      const normalized = normalizeRatingRange(nextRange.min, nextRange.max);
+      setOpeningRange(normalized);
+      writeRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX, normalized);
+      // Перезапрашиваем список ситуаций, чтобы обновить счётчики под новый диапазон,
+      // и сразу грузим новую задачу.
+      void fetchOpeningsData(normalized, openingId, situationId);
     },
-    [openingId, situationId, loadOpeningWith],
+    [fetchOpeningsData, openingId, situationId],
   );
 
   const handleOpeningsNew = useCallback(() => {
     if (!openings) {
-      if (!openingsRequestedRef.current) void fetchOpeningsData();
+      if (!openingsRequestedRef.current) {
+        void fetchOpeningsData(openingRange, openingId, situationId);
+      }
       return;
     }
     void reloadOpening();
-  }, [openings, reloadOpening, fetchOpeningsData]);
+  }, [openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
 
   const handleOpeningsRetry = useCallback(() => {
     if (!openings) {
       openingsRequestedRef.current = false;
-      void fetchOpeningsData();
+      void fetchOpeningsData(openingRange, openingId, situationId);
       return;
     }
     void reloadOpening();
-  }, [openings, fetchOpeningsData, reloadOpening]);
+  }, [openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
+
+  const handleResetStats = useCallback(() => {
+    resetTacticsStats();
+    resetOpeningStats();
+  }, [resetTacticsStats, resetOpeningStats]);
+
+  const handleResetPreferences = useCallback(() => {
+    const defaults: RatingRange = { ...DEFAULT_RATING_RANGE };
+    setRange(defaults);
+    writeRatingRange(STORAGE_RANGE_MIN, STORAGE_RANGE_MAX, defaults);
+    setMotif('any');
+    writeSetting(STORAGE_MOTIF, 'any');
+    setOpeningId('french');
+    writeSetting(STORAGE_OPENING, 'french');
+    setSituationId('all');
+    writeSetting(STORAGE_SITUATION, 'all');
+    setOpeningRange(defaults);
+    writeRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX, defaults);
+    loadTactics(defaults, 'any');
+    void fetchOpeningsData(defaults, 'french', 'all');
+  }, [loadTactics, fetchOpeningsData]);
 
   const activeRunner = mode === 'tactics' ? tactics : openingRunner;
   const activeSession = activeRunner.session;
@@ -265,102 +324,123 @@ export default function App() {
       : undefined;
 
   const fatalError = mode === 'tactics' ? metaError : null;
+  const title =
+    mode === 'tactics' ? 'Решать задачи' : mode === 'openings' ? 'Дебюты' : 'Настройки';
   const subtitle =
     mode === 'tactics'
       ? `Тактика · база Lichess${meta ? ` · ${meta.motifs.length} приёмов` : ''}`
-      : 'Французская защита и лондонская система · теория и типовые задачи';
+      : mode === 'openings'
+        ? 'Французская защита и лондонская система · теория и типовые задачи'
+        : 'Статистика и сброс настроек тренажёра';
 
   return (
     <div className="app">
       <Sidebar mode={mode} onSelectMode={handleSelectMode} />
       <main className="main">
         <header className="topbar">
-          <h1 className="topbar__title">{mode === 'tactics' ? 'Решать задачи' : 'Дебюты'}</h1>
+          <h1 className="topbar__title">{title}</h1>
           <span className="topbar__subtitle">{subtitle}</span>
         </header>
 
-        {fatalError && (
-          <div className="fatal-error">
-            <div className="error-box" role="alert">
-              {fatalError}
-            </div>
-            <button type="button" className="btn btn--primary" onClick={() => void bootTactics()}>
-              Повторить
-            </button>
-          </div>
-        )}
-
-        {!fatalError && (
-          <div className="content">
-            <section className="board-column" aria-label="Шахматная доска">
-              <Board
-                fen={boardFen}
-                orientation={orientation}
-                movableColor={movableColor}
-                lastMove={boardLastMove}
-                wrongSquares={activeRunner.revealFrame ? null : (activeSession?.wrongSquares ?? null)}
-                onMove={activeRunner.handleMove}
-              />
-            </section>
-
-            {mode === 'tactics' ? (
-              meta && (
-                <PuzzlePanel
-                  meta={meta}
-                  difficulty={difficulty}
-                  motif={motif}
-                  session={tactics.session}
-                  loading={tactics.loading}
-                  revealing={tactics.revealing}
-                  loadError={tactics.loadError}
-                  stats={tactics.stats}
-                  onDifficulty={handleDifficulty}
-                  onMotif={handleMotif}
-                  onNew={handleTacticsNew}
-                  onReveal={tactics.handleReveal}
-                  onRetry={handleTacticsRetry}
-                />
-              )
-            ) : openings ? (
-              <OpeningsPanel
-                meta={openings}
-                openingId={openingId}
-                situationId={situationId}
-                difficulty={openingDifficulty}
-                session={openingRunner.session}
-                loading={openingRunner.loading}
-                revealing={openingRunner.revealing}
-                loadError={openingRunner.loadError}
-                stats={openingRunner.stats}
-                onOpening={handleOpening}
-                onSituation={handleSituation}
-                onDifficulty={handleOpeningDifficulty}
-                onNew={handleOpeningsNew}
-                onReveal={openingRunner.handleReveal}
-                onRetry={handleOpeningsRetry}
-              />
-            ) : (
-              <section className="panel" aria-label="Дебюты">
-                <h2 className="panel__title">
-                  <span aria-hidden="true">📖</span> Дебюты
-                </h2>
-                {openingsError ? (
-                  <>
-                    <div className="error-box" role="alert">
-                      {openingsError}
-                    </div>
-                    <div className="panel__actions">
-                      <button type="button" className="btn btn--primary" onClick={handleOpeningsRetry}>
-                        Повторить
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <p className="motif-desc">Загружаем дебюты…</p>
-                )}
-              </section>
+        {mode === 'settings' ? (
+          <SettingsPanel
+            tacticsStats={tactics.stats}
+            openingsStats={openingRunner.stats}
+            onResetStats={handleResetStats}
+            onResetPreferences={handleResetPreferences}
+          />
+        ) : (
+          <>
+            {fatalError && (
+              <div className="fatal-error">
+                <div className="error-box" role="alert">
+                  {fatalError}
+                </div>
+                <button type="button" className="btn btn--primary" onClick={() => void bootTactics()}>
+                  Повторить
+                </button>
+              </div>
             )}
-          </div>
+
+            {!fatalError && (
+              <div className="content">
+                <section className="board-column" aria-label="Шахматная доска">
+                  <Board
+                    fen={boardFen}
+                    orientation={orientation}
+                    movableColor={movableColor}
+                    lastMove={boardLastMove}
+                    wrongSquares={
+                      activeRunner.revealFrame ? null : (activeSession?.wrongSquares ?? null)
+                    }
+                    onMove={activeRunner.handleMove}
+                  />
+                </section>
+
+                {mode === 'tactics' ? (
+                  meta && (
+                    <PuzzlePanel
+                      meta={meta}
+                      range={range}
+                      motif={motif}
+                      session={tactics.session}
+                      loading={tactics.loading}
+                      revealing={tactics.revealing}
+                      loadError={tactics.loadError}
+                      stats={tactics.stats}
+                      onRange={handleRange}
+                      onMotif={handleMotif}
+                      onNew={handleTacticsNew}
+                      onReveal={tactics.handleReveal}
+                      onRetry={handleTacticsRetry}
+                    />
+                  )
+                ) : openings ? (
+                  <OpeningsPanel
+                    meta={openings}
+                    openingId={openingId}
+                    situationId={situationId}
+                    range={openingRange}
+                    session={openingRunner.session}
+                    loading={openingRunner.loading}
+                    revealing={openingRunner.revealing}
+                    loadError={openingRunner.loadError}
+                    stats={openingRunner.stats}
+                    onOpening={handleOpening}
+                    onSituation={handleSituation}
+                    onRange={handleOpeningRange}
+                    onNew={handleOpeningsNew}
+                    onReveal={openingRunner.handleReveal}
+                    onRetry={handleOpeningsRetry}
+                  />
+                ) : (
+                  <section className="panel" aria-label="Дебюты">
+                    <h2 className="panel__title">
+                      <span aria-hidden="true">📖</span> Дебюты
+                    </h2>
+                    {openingsError ? (
+                      <>
+                        <div className="error-box" role="alert">
+                          {openingsError}
+                        </div>
+                        <div className="panel__actions">
+                          <button
+                            type="button"
+                            className="btn btn--primary"
+                            onClick={handleOpeningsRetry}
+                          >
+                            Повторить
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="motif-desc">Загружаем дебюты…</p>
+                    )}
+                  </section>
+                )}
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>

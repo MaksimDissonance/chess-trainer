@@ -13,9 +13,9 @@
   появляются серые точки (Ø ≈ 1/3 клетки), на полях со взятием — серые кольца; у слона,
   ладьи и ферзя кольцом отмечаются и свои фигуры, в которые упирается луч. Повторный клик по
   фигуре или клик по пустому полю снимает выделение.
-- **Плавная анимация ходов как на chess.com**: ~150 мс с замедлением к концу (ease-out) —
-  кривая патчится в chessground скриптом `frontend/scripts/patch-chessground.mjs`
-  (запускается автоматически как `postinstall`).
+- **Плавная анимация ходов**: 300 мс, кривая ease-in-out sine — мягкий разгон и плавное
+  торможение без рывков. Кривая патчится в chessground скриптом
+  `frontend/scripts/patch-chessground.mjs` (запускается автоматически как `postinstall`).
 - **Задачи Lichess**: позиция после первого хода соперника, проверка каждого хода игрока,
   автоответы соперника, «Неверно — попробуйте ещё», «Решено!», «Показать решение» с
   пошаговым проигрыванием.
@@ -23,14 +23,23 @@
   вилка, связка, вскрытое нападение, отвлечение, завлечение, незащищённая фигура,
   мат на последней горизонтали, сквозной удар, вскрытый шах, ловушка для фигуры.
   Плюс режим «Все приёмы».
-- **Сложность**: Лёгкая (рейтинг задач 600–1299), Средняя (1300–1899), Сложная (1900–3299).
+- **Сложность и выбор рейтинга задач**: три пресета (Лёгкая 600–1299, Средняя 1300–1899,
+  Сложная 1900–3299) и произвольный диапазон «от … до» из выпадающих списков (рейтинг
+  Lichess от 400 до 3300). Работает и в тактике, и в дебютах; в дебютах число задач у каждой
+  ситуации пересчитывается под выбранный диапазон. Пресет подсвечивается, только когда
+  диапазон совпадает с его границами.
 - **Раздел «Дебюты»**: французская защита (10 типовых ситуаций, 64 480 задач) и лондонская
   система (8 ситуаций, 21 786 задач). Для каждого дебюта — краткая теория (суть, ключевые
   идеи, основные варианты с ECO) и список ситуаций, каждая из которых отбирает задачи по
   варианту (`OpeningTags` из Lichess) и/или тактическим темам. У дебютов своя сложность,
   своя лента задач и своя статистика сессии.
 - **Счётчики сессии**: решено, ошибок, серия (подряд решённые задачи без ошибок и без показа
-  решения).
+  решения). Статистика хранится в браузере (localStorage) и переживает перезагрузку; у тактики
+  и дебютов она отдельная.
+- **Настройки**: экран «Настройки» в сайдбаре показывает статистику обоих разделов и умеет
+  сбрасывать её (с подтверждением; обнуляет решено/ошибки/серию и историю показанных задач)
+  и сбрасывать предпочтения (диапазоны рейтинга, приём, дебют, ситуацию) к значениям по
+  умолчанию.
 - **Альтернативный мат в «мате в 1»** засчитывается (как в Lichess).
 
 ### Ситуации раздела «Дебюты»
@@ -50,7 +59,7 @@
 ## Структура
 
 ```
-data/                      # не в git: lichess_db_puzzle.csv.zst, puzzles.sqlite (~0,52 ГБ)
+data/                      # не в git: lichess_db_puzzle.csv.zst, puzzles.sqlite (~0,63 ГБ)
 docs/superpowers/          # дизайн этапа 1 и план реализации
 scripts/import_puzzles.py  # потоковый импорт .zst → SQLite (обычные и дебютные индексы)
 backend/                   # FastAPI + SQLite (Python 3.11)
@@ -58,8 +67,8 @@ backend/                   # FastAPI + SQLite (Python 3.11)
   tests/                   # pytest: импортёр, API тактики и дебютов, реальная база
     fixtures/{sample_puzzles,opening_puzzles}.json
 frontend/                  # React 19 + Vite + TypeScript
-  src/components/{Board,Sidebar,PuzzlePanel,OpeningsPanel}.tsx
-  src/puzzle/{session,boardHints,status,usePuzzleRunner}.ts + тесты Vitest
+  src/components/{Board,Sidebar,PuzzlePanel,OpeningsPanel,SettingsPanel,RatingRangePicker}.tsx
+  src/puzzle/{session,boardHints,status,rating,statsStorage,usePuzzleRunner}.ts + тесты Vitest
   src/api.ts, src/App.tsx, src/styles.css
   public/{board-green.svg,favicon.svg,pieces/*.svg}
   scripts/{e2e-smoke.mjs,patch-chessground.mjs}
@@ -79,7 +88,7 @@ frontend/                  # React 19 + Vite + TypeScript
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r backend\requirements.txt
 
-# 2. Скачать базу задач Lichess (если ещё нет) и импортировать в SQLite (~50 с, ~0,52 ГБ)
+# 2. Скачать базу задач Lichess (если ещё нет) и импортировать в SQLite (~90 с, ~0,63 ГБ)
 #    https://database.lichess.org/lichess_db_puzzle.csv.zst -> data\lichess_db_puzzle.csv.zst
 .\.venv\Scripts\python scripts\import_puzzles.py
 
@@ -120,27 +129,35 @@ npm run dev
   сложности); ключ ситуации — `<дебют>_<ситуация>`, например `french_winawer`.
   Французская защита — 64 480 задач, лондонская система — 21 786 (задача может входить в
   несколько ситуаций).
+- `rating_index` / `rating_counts` и `opening_rating_index` / `opening_rating_counts` — индексы
+  для произвольного диапазона рейтинга: плотный `seq` внутри каждой пары «мотив (или ситуация)
+  × рейтинг»; выборка взвешена по числу задач на каждом рейтинге (4 045 004 и 173 080 записей).
 
 ## API
 
 - `GET /api/health` → `{"status": "ok"}`.
 - `GET /api/meta` → тактические приёмы, сложности, `anyMotif`.
-- `GET /api/puzzles/next?motif=any|fork|…&difficulty=easy|medium|hard&exclude=id1,id2`
+- `GET /api/puzzles/next?motif=any|fork|…&difficulty=easy|medium|hard|&min_rating=1300&max_rating=1899&exclude=id1,id2`
   → `{id, fen, moves, rating, themes, motif, motifTitle, difficulty, sideToMove, gameUrl}`.
   `fen` — позиция после первого хода соперника; `moves` — решение в UCI, начиная с хода игрока.
-- `GET /api/openings` → `{openings: [{id, title, eco, moves, summary, ideas, lines,
-  situations: [{id, title, description, count, counts: {easy, medium, hard}}]}],
-  difficulties}`.
-- `GET /api/openings/next?opening=french|london&situation=<id>&difficulty=…&exclude=…`
+  Если переданы `min_rating` и `max_rating` (оба, 400 ≤ min ≤ max ≤ 3300) — задача выбирается
+  из произвольного диапазона рейтинга, а `difficulty` в ответе равен id пресета при точном
+  совпадении границ или `"custom"`.
+- `GET /api/openings[?min_rating=…&max_rating=…]` → `{openings: [{id, title, eco, moves,
+  summary, ideas, lines, situations: [{id, title, description, count, counts: {easy, medium,
+  hard}, rangeCount}]}], difficulties}`. `rangeCount` — число задач ситуации в запрошенном
+  диапазоне рейтинга (или `null`, если диапазон не передан).
+- `GET /api/openings/next?opening=french|london&situation=<id>&difficulty=…&min_rating=…&max_rating=…&exclude=…`
   → то же, что `/api/puzzles/next`, плюс `openingId, openingTitle, situationId, situationTitle`.
 
-Ошибки: 422 — неверные параметры, 404 — пустая выборка, 503 — нет файла базы.
+Ошибки: 422 — неверные параметры (включая неполный или некорректный диапазон рейтинга),
+404 — пустая выборка, 503 — нет файла базы.
 
 ## Проверка
 
 ```powershell
-cd backend;  ..\.venv\Scripts\python -m pytest -q        # 282 теста (включая реальную базу и все 54 дебютные выборки)
-cd frontend; npm test                                     # 30 тестов (логика задачи, подсказки, ошибки сети)
+cd backend;  ..\.venv\Scripts\python -m pytest -q        # 303 теста (реальная база, 54 дебютные выборки, диапазоны рейтинга)
+cd frontend; npm test                                     # 39 тестов (логика задачи, подсказки, рейтинг, статистика, ошибки сети)
 cd frontend; npm run build                                # tsc + vite build
 cd frontend; npm run lint                                 # oxlint
 cd frontend; npm run e2e                                  # сквозной тест (нужны запущенные backend и frontend)
@@ -148,9 +165,11 @@ cd frontend; npm run e2e                                  # сквозной т�
 
 E2E-тест открывает приложение в headless Edge/Chrome (1600×1000) и проверяет: точки и кольца
 подсказок (в том числе позицию из видео — слон f1: 5 точек и кольцо на g2), неверный ход с
-откатом, решение задачи перетаскиванием и кликами, «Показать решение», смену фильтров,
-превращение пешки, альтернативный мат, раздел «Дебюты» (теория, переключение дебюта,
-ситуация «Атака на короля», решение задачи, отдельная статистика) и возврат к тактике.
+откатом, решение задачи перетаскиванием и кликами, «Показать решение», пресеты сложности и
+произвольный диапазон рейтинга через селекты «от»/«до», превращение пешки, альтернативный мат,
+раздел «Дебюты» (теория, переключение дебюта, ситуация «Атака на короля», решение задачи,
+отдельная статистика), возврат к тактике и экран «Настройки» (сброс статистики с отменой и
+подтверждением, сброс предпочтений к средней сложности и «Все приёмы»).
 Скриншот: `$env:E2E_SCREENSHOT="C:\temp\shot.png"; npm run e2e`.
 
 ## Дальше

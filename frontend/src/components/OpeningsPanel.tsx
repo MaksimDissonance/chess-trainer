@@ -1,12 +1,14 @@
 import type { OpeningsMeta } from '../api';
+import type { RatingRange } from '../puzzle/rating';
 import type { SessionState } from '../puzzle/session';
 import { buildStatus, type Stats } from '../puzzle/status';
+import { RatingRangePicker } from './RatingRangePicker';
 
 interface OpeningsPanelProps {
   meta: OpeningsMeta;
   openingId: string;
   situationId: string;
-  difficulty: string;
+  range: RatingRange;
   session: SessionState | null;
   loading: boolean;
   revealing: boolean;
@@ -14,7 +16,7 @@ interface OpeningsPanelProps {
   stats: Stats;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
-  onDifficulty: (id: string) => void;
+  onRange: (range: RatingRange) => void;
   onNew: () => void;
   onReveal: () => void;
   onRetry: () => void;
@@ -24,7 +26,7 @@ export function OpeningsPanel({
   meta,
   openingId,
   situationId,
-  difficulty,
+  range,
   session,
   loading,
   revealing,
@@ -32,7 +34,7 @@ export function OpeningsPanel({
   stats,
   onOpening,
   onSituation,
-  onDifficulty,
+  onRange,
   onNew,
   onReveal,
   onRetry,
@@ -100,7 +102,7 @@ export function OpeningsPanel({
         <div className="field__label">Типовые ситуации</div>
         <div className="situations" role="group" aria-label="Типовые ситуации">
           {opening.situations.map((item) => {
-            const count = item.counts[difficulty] ?? item.count;
+            const count = item.rangeCount ?? item.count;
             return (
               <button
                 key={item.id}
@@ -119,22 +121,7 @@ export function OpeningsPanel({
         <p className="motif-desc">{situation.description}</p>
       </div>
 
-      <div className="field">
-        <div className="field__label">Сложность</div>
-        <div className="segmented" role="group" aria-label="Сложность">
-          {meta.difficulties.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`segmented__btn${item.id === difficulty ? ' segmented__btn--active' : ''}`}
-              aria-pressed={item.id === difficulty}
-              onClick={() => onDifficulty(item.id)}
-            >
-              {item.title}
-            </button>
-          ))}
-        </div>
-      </div>
+      <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
 
       {loadError && (
         <div className="error-box" role="alert">

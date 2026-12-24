@@ -48,6 +48,8 @@ export interface SituationInfo {
   description: string;
   count: number;
   counts: Record<string, number>;
+  /** Число задач ситуации в запрошенном диапазоне рейтинга (null — диапазон не запрашивался) */
+  rangeCount: number | null;
 }
 
 export interface OpeningInfo {
@@ -104,21 +106,29 @@ export async function fetchMeta(): Promise<Meta> {
 
 export async function fetchNextPuzzle(params: {
   motif: string;
-  difficulty: string;
+  difficulty?: string;
+  minRating?: number;
+  maxRating?: number;
   exclude: string[];
 }): Promise<Puzzle> {
-  const query = new URLSearchParams({
-    motif: params.motif,
-    difficulty: params.difficulty,
-    exclude: params.exclude.join(','),
-  });
+  const query = new URLSearchParams({ motif: params.motif });
+  if (params.difficulty) query.set('difficulty', params.difficulty);
+  if (params.minRating !== undefined) query.set('min_rating', String(params.minRating));
+  if (params.maxRating !== undefined) query.set('max_rating', String(params.maxRating));
+  query.set('exclude', params.exclude.join(','));
   const response = await fetch(`/api/puzzles/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as Puzzle;
 }
 
-export async function fetchOpenings(): Promise<OpeningsMeta> {
-  const response = await fetch('/api/openings');
+export async function fetchOpenings(range?: { min: number; max: number }): Promise<OpeningsMeta> {
+  const query = new URLSearchParams();
+  if (range) {
+    query.set('min_rating', String(range.min));
+    query.set('max_rating', String(range.max));
+  }
+  const suffix = query.toString();
+  const response = await fetch(`/api/openings${suffix ? `?${suffix}` : ''}`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as OpeningsMeta;
 }
@@ -126,13 +136,15 @@ export async function fetchOpenings(): Promise<OpeningsMeta> {
 export async function fetchNextOpeningPuzzle(params: {
   opening: string;
   situation: string;
-  difficulty: string;
+  minRating: number;
+  maxRating: number;
   exclude: string[];
 }): Promise<Puzzle> {
   const query = new URLSearchParams({
     opening: params.opening,
     situation: params.situation,
-    difficulty: params.difficulty,
+    min_rating: String(params.minRating),
+    max_rating: String(params.maxRating),
     exclude: params.exclude.join(','),
   });
   const response = await fetch(`/api/openings/next?${query.toString()}`);

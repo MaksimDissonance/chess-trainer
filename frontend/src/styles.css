@@ -830,6 +830,170 @@ button {
   color: var(--accent-text);
 }
 
+/* ---------- Рейтинг задач ---------- */
+
+.rating-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+
+.rating-row__label {
+  margin-right: 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rating-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 24px 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239e9d9b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rating-select:hover {
+  background-color: var(--surface-hover);
+  color: #fff;
+}
+
+.rating-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.rating-row__hint {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+/* ---------- Настройки ---------- */
+
+.btn--danger {
+  border: 1px solid rgba(224, 93, 93, 0.45);
+  background: rgba(224, 93, 93, 0.16);
+  color: #ff9c9c;
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: rgba(224, 93, 93, 0.28);
+  color: #fff;
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
+  background: var(--panel-bg);
+}
+
+.settings-card__title {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.settings-card__text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.settings-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-stats__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--inset-bg);
+}
+
+.settings-stats__name {
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.settings-stats__nums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: #d6d4d1;
+  font-size: 13.5px;
+}
+
+.settings-stats__nums b {
+  color: #fff;
+  font-weight: 800;
+}
+
+.settings-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgba(224, 93, 93, 0.3);
+  border-radius: 10px;
+  background: rgba(224, 93, 93, 0.1);
+}
+
+.confirm-row__text {
+  flex: 1 1 240px;
+  color: #ffd0d0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.confirm-row .btn {
+  padding: 9px 14px;
+  font-size: 14px;
+}
+
 /* ---------- Адаптив ---------- */
 
 @media (max-width: 1080px) {
@@ -888,5 +1052,9 @@ button {
 
   .main {
     padding: 14px;
+  }
+
+  .settings-stats {
+    grid-template-columns: 1fr;
   }
 }
