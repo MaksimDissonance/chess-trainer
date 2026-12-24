@@ -359,8 +359,10 @@ README.md                  # что это, как запустить (импо�
   `node_modules/chessground/dist/anim.js` на `0.5 * (1 - Math.cos(Math.PI * t))`. В chessground
   аргумент `t` — оставшаяся доля хода (`1` в начале, `0` в конце), поэтому кривая обязана
   давать `easing(1) = 1`, `easing(0) = 0`. Длительность — `Board.tsx` (`MOVE_ANIMATION_MS = 300`).
-  После обновления зависимостей Vite пересобирает pre-bundle; при уже запущенном dev-сервере
-  нужен перезапуск с `--force`.
+  Vite кеширует pre-bundle зависимостей в `node_modules/.vite` и не замечает правок в
+  `node_modules`, поэтому `patch-chessground.mjs` при обновлении патча (и если в кеше лежит
+  непропатченный chessground) сам удаляет `node_modules/.vite`; при ручном патче нужен
+  перезапуск dev-сервера с `--force`.
 
 ### Выбор рейтинга задач
 

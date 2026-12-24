@@ -17,7 +17,7 @@ const DIFFICULTIES = [
 
 describe('RATING_OPTIONS', () => {
   it('содержит границы, шаг 50 и точные границы пресетов, отсортирован без повторов', () => {
-    expect(RATING_OPTIONS[0]).toBe(MIN_RATING);
+    expect(RATING_OPTIONS[0]).toBe(600);
     expect(RATING_OPTIONS.at(-1)).toBe(MAX_RATING);
     expect(RATING_OPTIONS).toContain(600);
     expect(RATING_OPTIONS).toContain(650);

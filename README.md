@@ -108,8 +108,10 @@ cd frontend
 npm run dev
 ```
 
-Открыть <http://127.0.0.1:5173>. Если Vite уже был запущен до применения патча chessground,
-перезапустите его с `--force` (или удалите `frontend/node_modules/.vite`).
+Открыть <http://127.0.0.1:5173>. Скрипт `postinstall` сам сбрасывает кеш Vite
+(`frontend/node_modules/.vite`), если пакет только что пропатчен или в кеше лежит старая версия
+анимации; при первом запуске после обновления зависимостей достаточно `npm install` (при
+сомнениях — `npm run dev -- --force`).
 
 ## Данные
 
@@ -137,7 +139,7 @@ npm run dev
 
 - `GET /api/health` → `{"status": "ok"}`.
 - `GET /api/meta` → тактические приёмы, сложности, `anyMotif`.
-- `GET /api/puzzles/next?motif=any|fork|…&difficulty=easy|medium|hard|&min_rating=1300&max_rating=1899&exclude=id1,id2`
+- `GET /api/puzzles/next?motif=any|fork|…&difficulty=easy|medium|hard&min_rating=1300&max_rating=1899&exclude=id1,id2`
   → `{id, fen, moves, rating, themes, motif, motifTitle, difficulty, sideToMove, gameUrl}`.
   `fen` — позиция после первого хода соперника; `moves` — решение в UCI, начиная с хода игрока.
   Если переданы `min_rating` и `max_rating` (оба, 400 ≤ min ≤ max ≤ 3300) — задача выбирается

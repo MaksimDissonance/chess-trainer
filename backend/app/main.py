@@ -213,9 +213,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 row = pick_opening_puzzle(con, opening, situation, difficulty, exclude_ids)
                 difficulty_out = difficulty
             if row is None:
-                raise HTTPException(
-                    status_code=404, detail="Нет задач для выбранной ситуации и сложности"
-                )
+                raise HTTPException(status_code=404, detail="Нет задач для выбранных параметров")
             try:
                 return build_opening_puzzle(row, opening, situation, difficulty_out)
             except ValueError as exc:

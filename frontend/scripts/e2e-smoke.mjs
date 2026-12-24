@@ -343,6 +343,8 @@ try {
   await clickSquare('f1');
   await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
   log('подсказки как в видео: слон f1 — 5 точек, кольцо на g2');
+  // Снимаем мок, чтобы дальнейшие шаги (сброс настроек) ходили в реальный backend.
+  await page.unroute('**/api/puzzles/next*');
 
   // 9. Раздел «Дебюты»: теория, типовые ситуации, своя лента задач и статистика.
   const openingsMetaResponse = page.waitForResponse(

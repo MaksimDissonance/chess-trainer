@@ -11,7 +11,7 @@ import {
   type SessionState,
 } from './session';
 import type { Stats } from './status';
-import { EMPTY_STATS, clearStats, loadStats, saveStats } from './statsStorage';
+import { EMPTY_STATS, loadStats, saveStats } from './statsStorage';
 
 const OPPONENT_DELAY_MS = 400;
 const WRONG_DELAY_MS = 600;
@@ -21,6 +21,11 @@ const RECENT_LIMIT = 20;
 /** Загружает следующую задачу; exclude — последние показанные id. */
 export type PuzzleFetcher = (exclude: string[]) => Promise<Puzzle>;
 
+export interface LoadOptions {
+  /** Не обнулять серию за нерешённую задачу (используется при сбросе настроек). */
+  preserveStreak?: boolean;
+}
+
 export interface PuzzleRunner {
   session: SessionState | null;
   loading: boolean;
@@ -29,7 +34,7 @@ export interface PuzzleRunner {
   loadError: string | null;
   stats: Stats;
   /** Загрузить задачу явным fetcher'ом (смена фильтров, первый запуск). */
-  loadWith: (fetcher: PuzzleFetcher) => Promise<void>;
+  loadWith: (fetcher: PuzzleFetcher, options?: LoadOptions) => Promise<void>;
   /** Загрузить следующую задачу тем же fetcher'ом, что и в прошлый раз. */
   reload: () => Promise<void>;
   handleMove: (from: string, to: string, promotion?: PromoPiece) => void;
@@ -85,7 +90,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   }, []);
 
   const loadWith = useCallback(
-    async (fetcher: PuzzleFetcher) => {
+    async (fetcher: PuzzleFetcher, options?: LoadOptions) => {
       fetcherRef.current = fetcher;
       const runId = ++runIdRef.current;
       clearTimer();
@@ -93,7 +98,12 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       setRevealing(false);
 
       const current = sessionRef.current;
-      if (current && current.phase !== 'solved' && current.phase !== 'revealed') {
+      if (
+        !options?.preserveStreak &&
+        current &&
+        current.phase !== 'solved' &&
+        current.phase !== 'revealed'
+      ) {
         setStats((prev) => (prev.streak === 0 ? prev : { ...prev, streak: 0 }));
       }
 
@@ -198,11 +208,10 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   }, [clearTimer, loading, revealing]);
 
   const resetStats = useCallback(() => {
-    clearStats(storageKey);
-    clearTimer();
+    // Таймеры перехода (ответ соперника/откат ошибки) не трогаем — сбрасываем только счётчики.
     recentRef.current = [];
     setStats({ ...EMPTY_STATS });
-  }, [clearTimer, storageKey]);
+  }, []);
 
   return {
     session,

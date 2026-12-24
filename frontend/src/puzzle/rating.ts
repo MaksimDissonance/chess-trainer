@@ -10,7 +10,8 @@ export const DEFAULT_RATING_RANGE: RatingRange = { min: 1300, max: 1899 };
 
 function buildRatingOptions(): number[] {
   const values = new Set<number>();
-  for (let rating = MIN_RATING; rating <= MAX_RATING; rating += RATING_STEP) {
+  // Реальные рейтинги задач в базе начинаются с 600; ниже — гарантированно пустые выборки.
+  for (let rating = 600; rating <= MAX_RATING; rating += RATING_STEP) {
     values.add(rating);
   }
   // Точные границы пресетов сложности (из config.py: 600–1299, 1300–1899, 1900–3299)

@@ -18,7 +18,7 @@ import {
   normalizeRatingRange,
   type RatingRange,
 } from './puzzle/rating';
-import { usePuzzleRunner } from './puzzle/usePuzzleRunner';
+import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STORAGE_MODE = 'trainer.mode';
@@ -81,6 +81,7 @@ export default function App() {
   const [openings, setOpenings] = useState<OpeningsMeta | null>(null);
   const [openingsError, setOpeningsError] = useState<string | null>(null);
   const openingsRequestedRef = useRef(false);
+  const openingsRunRef = useRef(0);
   const [openingId, setOpeningId] = useState<string>(() => readSetting(STORAGE_OPENING, 'french'));
   const [situationId, setSituationId] = useState<string>(() => readSetting(STORAGE_SITUATION, 'all'));
   const [openingRange, setOpeningRange] = useState<RatingRange>(() =>
@@ -94,14 +95,16 @@ export default function App() {
   } = openingRunner;
 
   const loadTactics = useCallback(
-    (nextRange: RatingRange, nextMotif: string) => {
-      void loadTacticsWith((exclude) =>
-        fetchNextPuzzle({
-          motif: nextMotif,
-          minRating: nextRange.min,
-          maxRating: nextRange.max,
-          exclude,
-        }),
+    (nextRange: RatingRange, nextMotif: string, options?: LoadOptions) => {
+      void loadTacticsWith(
+        (exclude) =>
+          fetchNextPuzzle({
+            motif: nextMotif,
+            minRating: nextRange.min,
+            maxRating: nextRange.max,
+            exclude,
+          }),
+        options,
       );
     },
     [loadTacticsWith],
@@ -135,11 +138,19 @@ export default function App() {
   }, []);
 
   const fetchOpeningsData = useCallback(
-    async (nextRange: RatingRange, wantOpening: string, wantSituation: string) => {
+    async (
+      nextRange: RatingRange,
+      wantOpening: string,
+      wantSituation: string,
+      options?: LoadOptions,
+    ) => {
       openingsRequestedRef.current = true;
+      const runId = ++openingsRunRef.current;
       setOpeningsError(null);
       try {
         const data = await fetchOpenings(nextRange);
+        // Пока шёл запрос, пользователь мог выбрать другой диапазон — устаревший ответ игнорируем.
+        if (runId !== openingsRunRef.current) return;
         setOpenings(data);
         const opening = data.openings.find((o) => o.id === wantOpening) ?? data.openings[0];
         const situation =
@@ -152,16 +163,19 @@ export default function App() {
         writeSetting(STORAGE_OPENING, opening.id);
         writeSetting(STORAGE_SITUATION, situation.id);
         writeRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX, validRange);
-        void loadOpeningWith((exclude) =>
-          fetchNextOpeningPuzzle({
-            opening: opening.id,
-            situation: situation.id,
-            minRating: validRange.min,
-            maxRating: validRange.max,
-            exclude,
-          }),
+        void loadOpeningWith(
+          (exclude) =>
+            fetchNextOpeningPuzzle({
+              opening: opening.id,
+              situation: situation.id,
+              minRating: validRange.min,
+              maxRating: validRange.max,
+              exclude,
+            }),
+          options,
         );
       } catch (error) {
+        if (runId !== openingsRunRef.current) return;
         setOpeningsError(describeError(error, 'Не удалось загрузить дебюты'));
       }
     },
@@ -278,13 +292,17 @@ export default function App() {
   }, [openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
 
   const handleOpeningsRetry = useCallback(() => {
+    if (openingsError) {
+      void fetchOpeningsData(openingRange, openingId, situationId);
+      return;
+    }
     if (!openings) {
       openingsRequestedRef.current = false;
       void fetchOpeningsData(openingRange, openingId, situationId);
       return;
     }
     void reloadOpening();
-  }, [openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
+  }, [openingsError, openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
 
   const handleResetStats = useCallback(() => {
     resetTacticsStats();
@@ -303,8 +321,9 @@ export default function App() {
     writeSetting(STORAGE_SITUATION, 'all');
     setOpeningRange(defaults);
     writeRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX, defaults);
-    loadTactics(defaults, 'any');
-    void fetchOpeningsData(defaults, 'french', 'all');
+    // Сброс настроек не должен молча обнулять серию — перезагружаем ленты, сохраняя счётчики.
+    loadTactics(defaults, 'any', { preserveStreak: true });
+    void fetchOpeningsData(defaults, 'french', 'all', { preserveStreak: true });
   }, [loadTactics, fetchOpeningsData]);
 
   const activeRunner = mode === 'tactics' ? tactics : openingRunner;
@@ -404,7 +423,7 @@ export default function App() {
                     session={openingRunner.session}
                     loading={openingRunner.loading}
                     revealing={openingRunner.revealing}
-                    loadError={openingRunner.loadError}
+                    loadError={openingsError ?? openingRunner.loadError}
                     stats={openingRunner.stats}
                     onOpening={handleOpening}
                     onSituation={handleSituation}
