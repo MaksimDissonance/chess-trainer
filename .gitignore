@@ -1,0 +1,27 @@
+# Данные (большие файлы, не в git): база Lichess и SQLite
+data/*.zst
+data/*.sqlite
+data/*.sqlite-*
+data/*.db
+data/*.db-*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Окружение и IDE
+.env
+.env.local
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
