@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vitest';
+import { Chess } from 'chess.js';
+import {
+  applyOpponentReply,
+  applyPlayerMove,
+  finishWrong,
+  revealSolution,
+  startSession,
+  type PromoPiece,
+  type SessionState,
+} from './session';
+import { altMatePuzzle, comboPuzzle, promoPuzzle } from './testPuzzles';
+
+function uciMove(uci: string) {
+  return {
+    from: uci.slice(0, 2),
+    to: uci.slice(2, 4),
+    promotion: uci.length > 4 ? (uci[4] as PromoPiece) : undefined,
+  };
+}
+
+function replay(fen: string, moves: string[]): string {
+  const chess = new Chess(fen);
+  for (const uci of moves) chess.move(uciMove(uci));
+  return chess.fen();
+}
+
+const COMBO_SAN = ['Rxe7', 'Qb1+', 'Nc1', 'Qxc1+', 'Qxc1'];
+
+describe('startSession', () => {
+  it('создаёт начальное состояние из задачи', () => {
+    const state = startSession(comboPuzzle);
+    expect(state.phase).toBe('player');
+    expect(state.step).toBe(0);
+    expect(state.fen).toBe(comboPuzzle.fen);
+    expect(state.lastMove).toBeNull();
+    expect(state.mistakes).toBe(0);
+    expect(state.wrongSquares).toBeNull();
+    expect(state.solutionSan).toEqual([]);
+    expect(state.playerColor).toBe('white');
+  });
+});
+
+describe('applyPlayerMove', () => {
+  it('нелегальный ход возвращает illegal и не меняет состояние', () => {
+    const state = startSession(comboPuzzle);
+    const result = applyPlayerMove(state, { from: 'a1', to: 'a8' });
+    expect(result.kind).toBe('illegal');
+    expect(result.state).toEqual(state);
+  });
+
+  it('неверный ход засчитывается, позиция не меняется, подсветка запоминается', () => {
+    const state = startSession(comboPuzzle);
+    const result = applyPlayerMove(state, { from: 'd3', to: 'd4' });
+    expect(result.kind).toBe('wrong');
+    expect(result.state.phase).toBe('wrong');
+    expect(result.state.fen).toBe(state.fen);
+    expect(result.state.step).toBe(0);
+    expect(result.state.mistakes).toBe(1);
+    expect(result.state.wrongSquares).toEqual(['d3', 'd4']);
+    expect(result.state.solutionSan).toEqual([]);
+  });
+
+  it('finishWrong возвращает ход игроку, сохраняя счётчик ошибок', () => {
+    const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
+    const back = finishWrong(wrong);
+    expect(back.phase).toBe('player');
+    expect(back.wrongSquares).toBeNull();
+    expect(back.mistakes).toBe(1);
+    expect(back.fen).toBe(comboPuzzle.fen);
+  });
+
+  it('повторная ошибка после возврата к ходу увеличивает счётчик', () => {
+    const first = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
+    const second = applyPlayerMove(finishWrong(first), { from: 'd3', to: 'd4' }).state;
+    expect(second.mistakes).toBe(2);
+    expect(second.phase).toBe('wrong');
+  });
+
+  it('во время фазы wrong ходы игнорируются', () => {
+    const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
+    const result = applyPlayerMove(wrong, { from: 'e6', to: 'e7' });
+    expect(result.kind).toBe('illegal');
+    expect(result.state).toEqual(wrong);
+  });
+
+  it('верный первый ход переводит в фазу ответа соперника', () => {
+    const state = startSession(comboPuzzle);
+    const result = applyPlayerMove(state, { from: 'e6', to: 'e7' });
+    expect(result.kind).toBe('correct');
+    expect(result.state.phase).toBe('opponent');
+    expect(result.state.step).toBe(1);
+    expect(result.state.fen).toBe(replay(comboPuzzle.fen, ['e6e7']));
+    expect(result.state.lastMove).toEqual(['e6', 'e7']);
+    expect(result.state.solutionSan).toEqual(['Rxe7']);
+  });
+
+  it('полная цепочка ходов приводит к solved и правильной SAN-строке', () => {
+    let state: SessionState = startSession(comboPuzzle);
+    const kinds: string[] = [];
+    const playerMoves = comboPuzzle.moves.filter((_, i) => i % 2 === 0);
+    playerMoves.forEach((uci, idx) => {
+      const result = applyPlayerMove(state, uciMove(uci));
+      kinds.push(result.kind);
+      state = result.state;
+      if (result.kind === 'correct') {
+        expect(state.phase).toBe('opponent');
+        state = applyOpponentReply(state);
+        expect(state.phase).toBe('player');
+        const reply = comboPuzzle.moves[idx * 2 + 1];
+        expect(state.lastMove).toEqual([reply.slice(0, 2), reply.slice(2, 4)]);
+      }
+    });
+    expect(kinds).toEqual(['correct', 'correct', 'solved']);
+    expect(state.phase).toBe('solved');
+    expect(state.step).toBe(5);
+    expect(state.solutionSan).toEqual(COMBO_SAN);
+    expect(state.fen).toBe(replay(comboPuzzle.fen, comboPuzzle.moves));
+    expect(state.mistakes).toBe(0);
+  });
+});
+
+describe('applyOpponentReply', () => {
+  it('применяет ответ соперника и возвращает ход игроку', () => {
+    const afterMove = applyPlayerMove(startSession(comboPuzzle), { from: 'e6', to: 'e7' }).state;
+    const afterReply = applyOpponentReply(afterMove);
+    expect(afterReply.phase).toBe('player');
+    expect(afterReply.step).toBe(2);
+    expect(afterReply.lastMove).toEqual(['b2', 'b1']);
+    expect(afterReply.solutionSan).toEqual(['Rxe7', 'Qb1+']);
+    expect(afterReply.fen).toBe(replay(comboPuzzle.fen, ['e6e7', 'b2b1']));
+  });
+
+  it('в фазе player ничего не делает', () => {
+    const state = startSession(comboPuzzle);
+    expect(applyOpponentReply(state)).toEqual(state);
+  });
+
+  it('finishWrong в фазе player ничего не делает', () => {
+    const state = startSession(comboPuzzle);
+    expect(finishWrong(state)).toEqual(state);
+  });
+});
+
+describe('альтернативный мат в mateIn1', () => {
+  it('засчитывает другой мат и показывает в решении фактический ход игрока', () => {
+    const result = applyPlayerMove(startSession(altMatePuzzle), { from: 'b1', to: 'b8' });
+    expect(result.kind).toBe('solved');
+    expect(result.state.phase).toBe('solved');
+    expect(result.state.solutionSan).toEqual(['Rb8#']);
+    expect(result.state.step).toBe(0);
+    expect(new Chess(result.state.fen).isCheckmate()).toBe(true);
+  });
+
+  it('обычный неверный ход (не мат) в mateIn1 — ошибка', () => {
+    const result = applyPlayerMove(startSession(altMatePuzzle), { from: 'a1', to: 'a2' });
+    expect(result.kind).toBe('wrong');
+    expect(result.state.mistakes).toBe(1);
+  });
+});
+
+describe('превращение пешки', () => {
+  it('ход пешкой на последнюю горизонталь без выбора фигуры нелегален', () => {
+    const result = applyPlayerMove(startSession(promoPuzzle), { from: 'g7', to: 'g8' });
+    expect(result.kind).toBe('illegal');
+  });
+
+  it('неверная фигура — ошибка, после неё верная фигура засчитывается', () => {
+    const wrong = applyPlayerMove(startSession(promoPuzzle), { from: 'g7', to: 'g8', promotion: 'n' });
+    expect(wrong.kind).toBe('wrong');
+    expect(wrong.state.fen).toBe(promoPuzzle.fen);
+    expect(wrong.state.mistakes).toBe(1);
+
+    const solved = applyPlayerMove(finishWrong(wrong.state), { from: 'g7', to: 'g8', promotion: 'q' });
+    expect(solved.kind).toBe('solved');
+    expect(solved.state.solutionSan).toEqual(['g8=Q#']);
+    expect(new Chess(solved.state.fen).isCheckmate()).toBe(true);
+  });
+});
+
+describe('revealSolution', () => {
+  it('из начала задачи проигрывает все ходы по одному', () => {
+    const state = startSession(comboPuzzle);
+    const { state: revealed, frames } = revealSolution(state);
+    expect(frames).toHaveLength(5);
+    expect(frames.map((f) => f.lastMove)).toEqual([
+      ['e6', 'e7'],
+      ['b2', 'b1'],
+      ['b3', 'c1'],
+      ['b1', 'c1'],
+      ['h6', 'c1'],
+    ]);
+    expect(frames[4].fen).toBe(revealed.fen);
+    expect(revealed.fen).toBe(replay(comboPuzzle.fen, comboPuzzle.moves));
+    expect(revealed.phase).toBe('revealed');
+    expect(revealed.step).toBe(5);
+    expect(revealed.solutionSan).toEqual(COMBO_SAN);
+    expect(revealed.wrongSquares).toBeNull();
+  });
+
+  it('из середины решения продолжает с текущего места и сохраняет уже сыгранные ходы', () => {
+    const afterMove = applyPlayerMove(startSession(comboPuzzle), { from: 'e6', to: 'e7' }).state;
+    const mid = applyOpponentReply(afterMove);
+    const { state: revealed, frames } = revealSolution(mid);
+    expect(frames).toHaveLength(3);
+    expect(revealed.solutionSan).toEqual(COMBO_SAN);
+    expect(revealed.fen).toBe(replay(comboPuzzle.fen, comboPuzzle.moves));
+  });
+
+  it('после ошибки решение проигрывается с позиции до ошибки', () => {
+    const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
+    const { state: revealed, frames } = revealSolution(wrong);
+    expect(frames).toHaveLength(5);
+    expect(revealed.wrongSquares).toBeNull();
+    expect(revealed.solutionSan).toEqual(COMBO_SAN);
+  });
+
+  it('для уже решённой задачи возвращает пустые frames и то же состояние', () => {
+    const solved = applyPlayerMove(startSession(altMatePuzzle), { from: 'b1', to: 'b8' }).state;
+    const { state, frames } = revealSolution(solved);
+    expect(frames).toEqual([]);
+    expect(state).toEqual(solved);
+  });
+});
