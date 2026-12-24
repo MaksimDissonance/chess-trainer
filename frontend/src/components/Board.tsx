@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FC, type HTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Color, Key } from 'chessground/types';
@@ -31,9 +31,6 @@ const PROMO_ROLES: { role: PromoRole; pieceClass: string; label: string }[] = [
   { role: 'n', pieceClass: 'knight', label: 'Конь' },
 ];
 
-// Кастомный тег <piece> нужен, чтобы подхватились SVG фигур из chessground.cburnett.css.
-const PieceTag = 'piece' as unknown as FC<HTMLAttributes<HTMLElement>>;
-
 function squareToXY(square: string, orientation: BoardColor): { x: number; y: number } {
   const file = square.charCodeAt(0) - 97;
   const rank = Number(square[1]) - 1;
@@ -48,6 +45,22 @@ function isLightSquare(square: string): boolean {
 
 function toKeys(squares: [string, string] | null): Key[] | undefined {
   return squares ? [squares[0] as Key, squares[1] as Key] : undefined;
+}
+
+// chessground не знает правил: допустимые ходы для каждой фигуры нужно передавать явно.
+function computeDests(chess: Chess): Map<Key, Key[]> {
+  const dests = new Map<Key, Key[]>();
+  for (const move of chess.moves({ verbose: true })) {
+    const from = move.from as Key;
+    const to = move.to as Key;
+    const list = dests.get(from);
+    if (list) {
+      if (!list.includes(to)) list.push(to);
+    } else {
+      dests.set(from, [to]);
+    }
+  }
+  return dests;
 }
 
 export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, onMove }: BoardProps) {
@@ -76,6 +89,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       movable: {
         free: false,
         color: movableColor,
+        dests: computeDests(initial),
         showDests: false,
         events: {
           after: (orig: Key, dest: Key) => {
@@ -96,6 +110,8 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       highlight: { lastMove: true, check: true },
       animation: { enabled: true, duration: 200 },
       coordinates: false,
+      // Разрешаем синтетические события — нужно для автотестов интерфейса; на игру не влияет.
+      trustAllEvents: true,
     });
     groundRef.current = ground;
 
@@ -107,7 +123,9 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  // useLayoutEffect: позиция и допустимые ходы применяются до отрисовки кадра,
+  // чтобы клик сразу после ответа соперника не попал в устаревшую позицию.
+  useLayoutEffect(() => {
     const ground = groundRef.current;
     if (!ground) return;
 
@@ -121,7 +139,12 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       turnColor: turn,
       check: chess.inCheck() ? turn : false,
       lastMove: toKeys(lastMove),
-      movable: { free: false, color: movableColor, showDests: false },
+      movable: {
+        free: false,
+        color: movableColor,
+        dests: computeDests(chess),
+        showDests: false,
+      },
     });
   }, [fen, orientation, movableColor, lastMove, wrongSquares]);
 
@@ -182,7 +205,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       )}
 
       {promo && promoXY && (
-        <div className="board-overlay cg-wrap promotion" role="dialog" aria-label="Выберите фигуру для превращения">
+        <div className="board-overlay promotion" role="dialog" aria-label="Выберите фигуру для превращения">
           {PROMO_ROLES.map((item, index) => (
             <button
               key={item.role}
@@ -193,7 +216,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
               style={{ left: `${promoXY.x * 12.5}%`, top: `${(promoTop + index) * 12.5}%` }}
               onClick={() => choosePromotion(item.role)}
             >
-              <PieceTag className={`${item.pieceClass} ${promo.color}`} />
+              <span className={`promo-piece ${item.pieceClass} ${promo.color}`} aria-hidden="true" />
             </button>
           ))}
         </div>

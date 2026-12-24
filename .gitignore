@@ -17,6 +17,7 @@ node_modules/
 dist/
 .vite/
 *.tsbuildinfo
+frontend/e2e-failure.png
 
 # Окружение и IDE
 .env

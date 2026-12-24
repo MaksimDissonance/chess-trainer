@@ -99,16 +99,17 @@ button {
 .sidebar__item {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  padding: 11px 12px;
+  padding: 11px 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: #c9c7c4;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -136,7 +137,7 @@ button {
 
 .sidebar__badge {
   margin-left: auto;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 4px;
   background: #33312e;
   color: #8f8d8a;
@@ -192,13 +193,15 @@ button {
 
 .board-column {
   flex: 0 0 auto;
+  width: min(70vh, 640px);
+  max-width: 100%;
 }
 
 /* ---------- Доска ---------- */
 
 .board-wrap {
   position: relative;
-  width: min(70vh, 640px, 100%);
+  width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: 6px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
@@ -255,12 +258,6 @@ button {
   pointer-events: none;
 }
 
-.board-wrap .board-overlay.cg-wrap {
-  box-sizing: border-box;
-  position: absolute;
-  inset: 0;
-}
-
 .promotion {
   pointer-events: auto;
 }
@@ -284,11 +281,46 @@ button {
   transform: scale(1.06);
 }
 
-.board-overlay .promotion-choice piece {
-  position: static;
+.promo-piece {
   display: block;
   width: 100%;
   height: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 88%;
+  pointer-events: none;
+}
+
+.promo-piece.queen.white {
+  background-image: url('/pieces/wQ.svg');
+}
+
+.promo-piece.rook.white {
+  background-image: url('/pieces/wR.svg');
+}
+
+.promo-piece.bishop.white {
+  background-image: url('/pieces/wB.svg');
+}
+
+.promo-piece.knight.white {
+  background-image: url('/pieces/wN.svg');
+}
+
+.promo-piece.queen.black {
+  background-image: url('/pieces/bQ.svg');
+}
+
+.promo-piece.rook.black {
+  background-image: url('/pieces/bR.svg');
+}
+
+.promo-piece.bishop.black {
+  background-image: url('/pieces/bB.svg');
+}
+
+.promo-piece.knight.black {
+  background-image: url('/pieces/bN.svg');
 }
 
 /* ---------- Панель задач ---------- */
@@ -595,7 +627,7 @@ button {
     align-items: center;
   }
 
-  .board-wrap {
+  .board-column {
     width: min(92vw, 640px);
   }
 
@@ -612,6 +644,7 @@ button {
 
   .sidebar {
     position: static;
+    flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
     gap: 10px;
