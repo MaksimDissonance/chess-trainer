@@ -12,6 +12,8 @@ from .config import (
     MAX_EXCLUDE,
     MOTIF_IDS,
     MOTIFS,
+    difficulty_for_range,
+    validate_rating_range,
 )
 from .db import PuzzleDBError, connect, default_db_path
 from .openings import OPENING_BY_ID, OPENINGS, get_situation
@@ -19,8 +21,11 @@ from .puzzle_service import (
     build_opening_puzzle,
     build_puzzle,
     count_opening_puzzles,
+    count_opening_puzzles_in_range,
     pick_opening_puzzle,
+    pick_opening_puzzle_by_rating,
     pick_puzzle,
+    pick_puzzle_by_rating,
 )
 from .schemas import (
     AnyMotifOut,
@@ -59,6 +64,21 @@ def _validate_difficulty(difficulty: str) -> None:
         raise HTTPException(status_code=422, detail=f"Неизвестная сложность: {difficulty}")
 
 
+def _parse_rating_range(min_rating: int | None, max_rating: int | None) -> tuple[int, int] | None:
+    """Произвольный диапазон рейтинга: либо оба параметра, либо ни одного."""
+    if min_rating is None and max_rating is None:
+        return None
+    if min_rating is None or max_rating is None:
+        raise HTTPException(
+            status_code=422, detail="Укажите оба параметра диапазона рейтинга: min_rating и max_rating"
+        )
+    try:
+        validate_rating_range(min_rating, max_rating)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return min_rating, max_rating
+
+
 def create_app(db_path: Path | None = None) -> FastAPI:
     application = FastAPI(title="Шахматный тренер API")
     application.state.db_path = db_path or default_db_path()
@@ -78,26 +98,43 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         return meta_payload()
 
     @application.get("/api/puzzles/next", response_model=PuzzleOut)
-    def next_puzzle(motif: str = ANY_MOTIF, difficulty: str = "easy", exclude: str = "") -> PuzzleOut:
+    def next_puzzle(
+        motif: str = ANY_MOTIF,
+        difficulty: str = "easy",
+        exclude: str = "",
+        min_rating: int | None = None,
+        max_rating: int | None = None,
+    ) -> PuzzleOut:
         if motif != ANY_MOTIF and motif not in MOTIF_IDS:
             raise HTTPException(status_code=422, detail=f"Неизвестный приём: {motif}")
         _validate_difficulty(difficulty)
         exclude_ids = _parse_exclude(exclude)
+        rating_range = _parse_rating_range(min_rating, max_rating)
 
         con = open_db()
         with closing(con):
-            row = pick_puzzle(con, motif, difficulty, exclude_ids)
+            if rating_range is not None:
+                lo, hi = rating_range
+                row = pick_puzzle_by_rating(con, motif, lo, hi, exclude_ids)
+                difficulty_out = difficulty_for_range(lo, hi)
+            else:
+                row = pick_puzzle(con, motif, difficulty, exclude_ids)
+                difficulty_out = difficulty
             if row is None:
                 raise HTTPException(status_code=404, detail="Нет задач для выбранных параметров")
             try:
-                return build_puzzle(row, motif, difficulty)
+                return build_puzzle(row, motif, difficulty_out)
             except ValueError as exc:
                 raise HTTPException(
                     status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"
                 ) from exc
 
     @application.get("/api/openings", response_model=OpeningsOut)
-    def openings() -> OpeningsOut:
+    def openings(
+        min_rating: int | None = None,
+        max_rating: int | None = None,
+    ) -> OpeningsOut:
+        rating_range = _parse_rating_range(min_rating, max_rating)
         con = open_db()
         result: list[OpeningOut] = []
         with closing(con):
@@ -108,6 +145,13 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                         d.id: count_opening_puzzles(con, opening.id, situation.id, d.id)
                         for d in DIFFICULTIES
                     }
+                    range_count = (
+                        count_opening_puzzles_in_range(
+                            con, opening.id, situation.id, rating_range[0], rating_range[1]
+                        )
+                        if rating_range is not None
+                        else None
+                    )
                     situations.append(
                         SituationOut(
                             id=situation.id,
@@ -115,6 +159,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                             description=situation.description,
                             count=sum(counts.values()),
                             counts=counts,
+                            range_count=range_count,
                         )
                     )
                 result.append(
@@ -143,6 +188,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         situation: str = "all",
         difficulty: str = "medium",
         exclude: str = "",
+        min_rating: int | None = None,
+        max_rating: int | None = None,
     ) -> OpeningPuzzleOut:
         if opening not in OPENING_BY_ID:
             raise HTTPException(status_code=422, detail=f"Неизвестный дебют: {opening}")
@@ -152,16 +199,25 @@ def create_app(db_path: Path | None = None) -> FastAPI:
             )
         _validate_difficulty(difficulty)
         exclude_ids = _parse_exclude(exclude)
+        rating_range = _parse_rating_range(min_rating, max_rating)
 
         con = open_db()
         with closing(con):
-            row = pick_opening_puzzle(con, opening, situation, difficulty, exclude_ids)
+            if rating_range is not None:
+                lo, hi = rating_range
+                row = pick_opening_puzzle_by_rating(
+                    con, opening, situation, lo, hi, exclude_ids
+                )
+                difficulty_out = difficulty_for_range(lo, hi)
+            else:
+                row = pick_opening_puzzle(con, opening, situation, difficulty, exclude_ids)
+                difficulty_out = difficulty
             if row is None:
                 raise HTTPException(
                     status_code=404, detail="Нет задач для выбранной ситуации и сложности"
                 )
             try:
-                return build_opening_puzzle(row, opening, situation, difficulty)
+                return build_opening_puzzle(row, opening, situation, difficulty_out)
             except ValueError as exc:
                 raise HTTPException(
                     status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"

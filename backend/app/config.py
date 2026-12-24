@@ -87,3 +87,24 @@ WINNING_THEMES: frozenset[str] = frozenset({"advantage", "crushing", "mate"})
 MIN_POPULARITY = 80
 MIN_PLAYS = 20
 MAX_EXCLUDE = 20
+
+# Произвольный диапазон рейтинга задач (для выбора рейтинга в интерфейсе)
+MIN_RATING = 400
+MAX_RATING = 3300
+CUSTOM_DIFFICULTY = "custom"
+
+
+def difficulty_for_range(min_rating: int, max_rating: int) -> str:
+    """id сложности, если диапазон в точности совпадает с её границами, иначе 'custom'."""
+    for difficulty in DIFFICULTIES:
+        if difficulty.min_rating == min_rating and difficulty.max_rating == max_rating:
+            return difficulty.id
+    return CUSTOM_DIFFICULTY
+
+
+def validate_rating_range(min_rating: int, max_rating: int) -> None:
+    if not (MIN_RATING <= min_rating <= max_rating <= MAX_RATING):
+        raise ValueError(
+            f"Некорректный диапазон рейтинга: {min_rating}–{max_rating}. "
+            f"Нужно {MIN_RATING} ≤ от ≤ до ≤ {MAX_RATING}"
+        )

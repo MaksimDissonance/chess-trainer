@@ -38,8 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     stats = import_puzzles(args.zst, args.db)
     print(
         f"Готово за {time.time() - started:.1f} с: строк {stats.total_rows}, "
-        f"битых {stats.bad_rows}, подходящих задач {stats.eligible}, "
-        f"записей в training {stats.motif_rows}",
+        f"битых {stats.bad_rows}, задач с тактическими приёмами {stats.eligible}, "
+        f"записей training {stats.motif_rows}, записей opening_training {stats.opening_rows}",
         flush=True,
     )
     print(f"База: {args.db}", flush=True)

@@ -169,6 +169,68 @@ def test_import_counts_and_tables(sample_zst, tmp_path):
             ("london_sacrifice", "hard", 0): "N",
         }
 
+        # Индекс по рейтингу (для произвольного диапазона)
+        rating_counts = {
+            (m, r): n for m, r, n in con.execute("SELECT motif, rating, n FROM rating_counts")
+        }
+        assert rating_counts == {
+            ("fork", 1000): 1,
+            ("fork", 1500): 1,
+            ("fork", 2000): 1,
+            ("pin", 1500): 1,
+            ("pin", 2000): 1,
+            ("any", 1000): 1,
+            ("any", 1500): 2,
+            ("any", 2000): 1,
+        }
+        rating_rows = {
+            (m, r, seq): pid
+            for m, r, seq, pid in con.execute("SELECT motif, rating, seq, puzzle_id FROM rating_index")
+        }
+        assert rating_rows == {
+            ("fork", 1000, 0): "A",
+            ("fork", 1500, 0): "L",
+            ("fork", 2000, 0): "C",
+            ("pin", 1500, 0): "B",
+            ("pin", 2000, 0): "C",
+            ("any", 1000, 0): "A",
+            ("any", 1500, 0): "B",
+            ("any", 1500, 1): "L",
+            ("any", 2000, 0): "C",
+        }
+        opening_rating_counts = {
+            (s, r): n
+            for s, r, n in con.execute("SELECT situation, rating, n FROM opening_rating_counts")
+        }
+        assert opening_rating_counts == {
+            ("french_all", 1500): 1,
+            ("french_winawer", 1500): 1,
+            ("french_attack", 1500): 1,
+            ("london_all", 800): 1,
+            ("london_classic", 800): 1,
+            ("london_all", 2000): 1,
+            ("london_classic", 2000): 1,
+            ("london_mates", 2000): 1,
+            ("london_sacrifice", 2000): 1,
+        }
+        opening_rating_rows = {
+            (s, r, seq): pid
+            for s, r, seq, pid in con.execute(
+                "SELECT situation, rating, seq, puzzle_id FROM opening_rating_index"
+            )
+        }
+        assert opening_rating_rows == {
+            ("french_all", 1500, 0): "L",
+            ("french_winawer", 1500, 0): "L",
+            ("french_attack", 1500, 0): "L",
+            ("london_all", 800, 0): "M",
+            ("london_classic", 800, 0): "M",
+            ("london_all", 2000, 0): "N",
+            ("london_classic", 2000, 0): "N",
+            ("london_mates", 2000, 0): "N",
+            ("london_sacrifice", 2000, 0): "N",
+        }
+
         puzzle = con.execute("SELECT rating, rd, popularity, nb_plays, themes, game_url FROM puzzles WHERE id='C'").fetchone()
         assert puzzle == (2000, 80, 80, 20, "mate mateIn2 fork pin", "https://lichess.org/x")
         assert con.execute("SELECT opening_tags FROM puzzles WHERE id='L'").fetchone()[0] == (
@@ -189,6 +251,8 @@ def test_import_is_idempotent(sample_zst, tmp_path):
         assert con.execute("SELECT COUNT(*) FROM puzzles").fetchone()[0] == 6
         assert con.execute("SELECT COUNT(*) FROM training").fetchone()[0] == 9
         assert con.execute("SELECT COUNT(*) FROM opening_training").fetchone()[0] == 9
+        assert con.execute("SELECT COUNT(*) FROM rating_index").fetchone()[0] == 9
+        assert con.execute("SELECT COUNT(*) FROM opening_rating_index").fetchone()[0] == 9
     finally:
         con.close()
 

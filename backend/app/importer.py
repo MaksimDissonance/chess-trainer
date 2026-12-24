@@ -78,6 +78,37 @@ CREATE TABLE opening_counts(
     n INTEGER NOT NULL,
     PRIMARY KEY (situation, difficulty)
 ) WITHOUT ROWID;
+
+-- Произвольный диапазон рейтинга: плотный seq внутри каждого (мотив, рейтинг)
+CREATE TABLE rating_index(
+    motif TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    PRIMARY KEY(motif, rating, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE rating_counts(
+    motif TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY(motif, rating)
+) WITHOUT ROWID;
+
+CREATE TABLE opening_rating_index(
+    situation TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    PRIMARY KEY(situation, rating, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE opening_rating_counts(
+    situation TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY(situation, rating)
+) WITHOUT ROWID;
 """
 
 
@@ -112,9 +143,13 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
     total = bad = eligible = motif_rows = opening_rows = 0
     counters: dict[tuple[str, str], int] = {}
     opening_counters: dict[tuple[str, str], int] = {}
+    rating_counters: dict[tuple[str, int], int] = {}
+    opening_rating_counters: dict[tuple[str, int], int] = {}
     puzzles_batch: list[tuple] = []
     training_batch: list[tuple] = []
     opening_batch: list[tuple] = []
+    rating_batch: list[tuple] = []
+    opening_rating_batch: list[tuple] = []
 
     decompressor = zstandard.ZstdDecompressor()
     con = sqlite3.connect(tmp_path)
@@ -189,25 +224,39 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
                         counters[key] = seq + 1
                         training_batch.append((motif, difficulty, seq, puzzle_id))
                         motif_rows += 1
+                        rating_key = (motif, rating)
+                        rating_seq = rating_counters.get(rating_key, 0)
+                        rating_counters[rating_key] = rating_seq + 1
+                        rating_batch.append((motif, rating, rating_seq, puzzle_id))
                 for situation in matched:
                     key = (situation, difficulty)
                     seq = opening_counters.get(key, 0)
                     opening_counters[key] = seq + 1
                     opening_batch.append((situation, difficulty, seq, puzzle_id))
                     opening_rows += 1
+                    rating_key = (situation, rating)
+                    rating_seq = opening_rating_counters.get(rating_key, 0)
+                    opening_rating_counters[rating_key] = rating_seq + 1
+                    opening_rating_batch.append((situation, rating, rating_seq, puzzle_id))
 
                 if len(puzzles_batch) >= BATCH_SIZE:
                     con.executemany("INSERT INTO puzzles VALUES (?,?,?,?,?,?,?,?,?,?)", puzzles_batch)
                     con.executemany("INSERT INTO training VALUES (?,?,?,?)", training_batch)
                     con.executemany("INSERT INTO opening_training VALUES (?,?,?,?)", opening_batch)
+                    con.executemany("INSERT INTO rating_index VALUES (?,?,?,?)", rating_batch)
+                    con.executemany("INSERT INTO opening_rating_index VALUES (?,?,?,?)", opening_rating_batch)
                     puzzles_batch.clear()
                     training_batch.clear()
                     opening_batch.clear()
+                    rating_batch.clear()
+                    opening_rating_batch.clear()
 
         if puzzles_batch:
             con.executemany("INSERT INTO puzzles VALUES (?,?,?,?,?,?,?,?,?,?)", puzzles_batch)
             con.executemany("INSERT INTO training VALUES (?,?,?,?)", training_batch)
             con.executemany("INSERT INTO opening_training VALUES (?,?,?,?)", opening_batch)
+            con.executemany("INSERT INTO rating_index VALUES (?,?,?,?)", rating_batch)
+            con.executemany("INSERT INTO opening_rating_index VALUES (?,?,?,?)", opening_rating_batch)
         con.executemany(
             "INSERT INTO training_counts VALUES (?,?,?)",
             [(motif, difficulty, n) for (motif, difficulty), n in counters.items()],
@@ -215,6 +264,14 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
         con.executemany(
             "INSERT INTO opening_counts VALUES (?,?,?)",
             [(situation, difficulty, n) for (situation, difficulty), n in opening_counters.items()],
+        )
+        con.executemany(
+            "INSERT INTO rating_counts VALUES (?,?,?)",
+            [(motif, rating, n) for (motif, rating), n in rating_counters.items()],
+        )
+        con.executemany(
+            "INSERT INTO opening_rating_counts VALUES (?,?,?)",
+            [(situation, rating, n) for (situation, rating), n in opening_rating_counters.items()],
         )
         con.commit()
     except Exception:

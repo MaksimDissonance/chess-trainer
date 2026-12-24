@@ -53,6 +53,8 @@ class SituationOut(ApiModel):
     description: str
     count: int
     counts: dict[str, int]
+    # Число задач ситуации в запрошенном диапазоне рейтинга (если диапазон передан)
+    range_count: int | None = None
 
 
 class OpeningOut(ApiModel):

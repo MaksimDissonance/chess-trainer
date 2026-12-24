@@ -12,6 +12,7 @@ from app.config import (
     MIN_POPULARITY,
     MOTIF_IDS,
     WINNING_THEMES,
+    difficulty_for_range,
 )
 from app.db import default_db_path
 from app.main import create_app
@@ -137,6 +138,76 @@ def test_real_db_opening_puzzles(real_client, opening_id, situation_id, difficul
         board.push(move)
         if i == 0 and "mateIn1" in themes:
             assert board.is_checkmate()
+
+
+def test_real_db_rating_range_tactics(real_client):
+    for motif in (ANY_MOTIF, "pin", "fork"):
+        for lo, hi in ((1400, 1500), (600, 3299), (2000, 2200)):
+            response = real_client.get(
+                "/api/puzzles/next",
+                params={"motif": motif, "min_rating": lo, "max_rating": hi},
+            )
+            assert response.status_code == 200, response.text
+            puzzle = response.json()
+            assert lo <= puzzle["rating"] <= hi
+            assert puzzle["difficulty"] == difficulty_for_range(lo, hi)
+            if motif != ANY_MOTIF:
+                assert motif in puzzle["themes"]
+            assert chess.Board(puzzle["fen"]).is_valid()
+
+    ids = set()
+    for _ in range(30):
+        response = real_client.get(
+            "/api/puzzles/next",
+            params={"motif": ANY_MOTIF, "min_rating": 1500, "max_rating": 1550},
+        )
+        assert response.status_code == 200
+        puzzle = response.json()
+        assert 1500 <= puzzle["rating"] <= 1550
+        ids.add(puzzle["id"])
+    assert len(ids) >= 25
+
+
+def test_real_db_opening_rating_range_all_situations(real_client):
+    con = sqlite3.connect(f"{default_db_path().resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        for opening in OPENINGS:
+            for situation in opening.situations:
+                key = situation_key(opening.id, situation.id)
+                rating = con.execute(
+                    "SELECT rating FROM opening_rating_counts WHERE situation = ? "
+                    "ORDER BY n DESC, rating LIMIT 1",
+                    (key,),
+                ).fetchone()[0]
+                response = real_client.get(
+                    "/api/openings/next",
+                    params={
+                        "opening": opening.id,
+                        "situation": situation.id,
+                        "min_rating": rating,
+                        "max_rating": rating,
+                    },
+                )
+                assert response.status_code == 200, (key, rating, response.text)
+                puzzle = response.json()
+                assert puzzle["rating"] == rating
+                assert puzzle["openingId"] == opening.id
+                assert puzzle["situationId"] == situation.id
+
+        meta = real_client.get(
+            "/api/openings", params={"min_rating": 1500, "max_rating": 1600}
+        ).json()
+        for opening_payload in meta["openings"]:
+            for situation_payload in opening_payload["situations"]:
+                key = situation_key(opening_payload["id"], situation_payload["id"])
+                expected = con.execute(
+                    "SELECT COALESCE(SUM(n), 0) FROM opening_rating_counts "
+                    "WHERE situation = ? AND rating BETWEEN 1500 AND 1600",
+                    (key,),
+                ).fetchone()[0]
+                assert situation_payload["rangeCount"] == expected
+    finally:
+        con.close()
 
 
 def test_real_db_openings_meta_counts_match_tables(real_client):

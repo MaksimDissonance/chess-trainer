@@ -153,3 +153,115 @@ def build_opening_puzzle(
         situation_id=situation.id,
         situation_title=situation.title,
     )
+
+
+# ---------- Произвольный диапазон рейтинга ----------
+
+
+def _rating_count_rows(
+    con: sqlite3.Connection, table: str, key_column: str, key_value: str, min_rating: int, max_rating: int
+) -> list[tuple[int, int]]:
+    rows = con.execute(
+        f"SELECT rating, n FROM {table} WHERE {key_column} = ? AND rating BETWEEN ? AND ? ORDER BY rating",
+        (key_value, min_rating, max_rating),
+    ).fetchall()
+    return [(int(row["rating"]), int(row["n"])) for row in rows]
+
+
+def _pick_by_rating(
+    count_rows: list[tuple[int, int]],
+    fetch_at: Callable[[int, int], sqlite3.Row | None],
+    exclude: set[str],
+    rng: random.Random | None,
+) -> sqlite3.Row | None:
+    """Взвешенный случайный выбор задачи из диапазона рейтинга.
+
+    count_rows = [(рейтинг, число задач)] по возрастанию рейтинга. Задачи внутри
+    одного рейтинга пронумерованы плотно (seq 0..n-1), поэтому при попадании в
+    exclude берётся следующая позиция по кругу — детерминированно и без повторов.
+    """
+    total = sum(n for _, n in count_rows)
+    if total == 0:
+        return None
+    rng = rng or random
+
+    def fetch_position(position: int) -> sqlite3.Row | None:
+        for rating, n in count_rows:
+            if position < n:
+                return fetch_at(rating, position)
+            position -= n
+        return None
+
+    start = rng.randrange(total)
+    for offset in range(min(total, len(exclude) + 1)):
+        row = fetch_position((start + offset) % total)
+        if row is not None and row["id"] not in exclude:
+            return row
+    return fetch_position(rng.randrange(total))
+
+
+def pick_puzzle_by_rating(
+    con: sqlite3.Connection,
+    motif: str,
+    min_rating: int,
+    max_rating: int,
+    exclude: set[str],
+    rng: random.Random | None = None,
+) -> sqlite3.Row | None:
+    count_rows = _rating_count_rows(con, "rating_counts", "motif", motif, min_rating, max_rating)
+
+    def fetch_at(rating: int, seq: int) -> sqlite3.Row | None:
+        return con.execute(
+            f"""
+            SELECT {_PUZZLE_COLUMNS}
+            FROM rating_index t
+            JOIN puzzles p ON p.id = t.puzzle_id
+            WHERE t.motif = ? AND t.rating = ? AND t.seq = ?
+            """,
+            (motif, rating, seq),
+        ).fetchone()
+
+    return _pick_by_rating(count_rows, fetch_at, exclude, rng)
+
+
+def pick_opening_puzzle_by_rating(
+    con: sqlite3.Connection,
+    opening_id: str,
+    situation_id: str,
+    min_rating: int,
+    max_rating: int,
+    exclude: set[str],
+    rng: random.Random | None = None,
+) -> sqlite3.Row | None:
+    key = situation_key(opening_id, situation_id)
+    count_rows = _rating_count_rows(
+        con, "opening_rating_counts", "situation", key, min_rating, max_rating
+    )
+
+    def fetch_at(rating: int, seq: int) -> sqlite3.Row | None:
+        return con.execute(
+            f"""
+            SELECT {_PUZZLE_COLUMNS}
+            FROM opening_rating_index t
+            JOIN puzzles p ON p.id = t.puzzle_id
+            WHERE t.situation = ? AND t.rating = ? AND t.seq = ?
+            """,
+            (key, rating, seq),
+        ).fetchone()
+
+    return _pick_by_rating(count_rows, fetch_at, exclude, rng)
+
+
+def count_opening_puzzles_in_range(
+    con: sqlite3.Connection,
+    opening_id: str,
+    situation_id: str,
+    min_rating: int,
+    max_rating: int,
+) -> int:
+    row = con.execute(
+        "SELECT COALESCE(SUM(n), 0) AS total FROM opening_rating_counts "
+        "WHERE situation = ? AND rating BETWEEN ? AND ?",
+        (situation_key(opening_id, situation_id), min_rating, max_rating),
+    ).fetchone()
+    return int(row["total"]) if row is not None else 0
