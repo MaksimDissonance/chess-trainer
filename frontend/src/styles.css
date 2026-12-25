@@ -217,23 +217,39 @@ button {
 
 .eval-bar__score {
   position: absolute;
-  top: 6px;
   left: 50%;
   z-index: 1;
-  min-width: 28px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  background: rgba(16, 15, 14, 0.82);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  color: #ffffff;
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  padding: 0;
+  font-family: inherit;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   font-weight: 800;
-  line-height: 1.15;
+  line-height: 1;
   text-align: center;
   transform: translateX(-50%);
   white-space: nowrap;
+}
+
+/* Число — у края ведущей стороны: белые ведут → внизу столбика тёмным по белому,
+   чёрные ведут → вверху столбика светлым по тёмному. */
+.eval-bar__score--bottom {
+  top: auto;
+  bottom: 6px;
+}
+
+.eval-bar__score--top {
+  top: 6px;
+  bottom: auto;
+}
+
+.eval-bar__score--dark {
+  color: #1c1b19;
+  text-shadow: 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.eval-bar__score--light {
+  color: #ffffff;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.75);
 }
 
 .eval-bar__track {
@@ -2277,10 +2293,15 @@ button {
   }
 
   .eval-bar__score {
+    font-size: 12px;
+  }
+
+  .eval-bar__score--bottom {
+    bottom: 5px;
+  }
+
+  .eval-bar__score--top {
     top: 5px;
-    min-width: 24px;
-    padding: 1px 3px;
-    font-size: 11px;
   }
 
   .panel {

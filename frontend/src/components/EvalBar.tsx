@@ -26,6 +26,10 @@ export function EvalBar({ fen, orientation }: EvalBarProps) {
       : status === 'loading'
         ? '…'
         : '—';
+  // Как на chess.com: число оценки стоит у края столбика в пользу того, кто ведёт.
+  // Белые впереди (win >= 50) → число на белой части тёмным шрифтом; чёрные → на тёмной светлым.
+  const whiteLeads = win >= 50;
+  const scoreAtBottom = orientation === 'white' ? whiteLeads : !whiteLeads;
 
   return (
     <div
@@ -37,7 +41,12 @@ export function EvalBar({ fen, orientation }: EvalBarProps) {
       data-white-win={ready ? win.toFixed(1) : undefined}
       data-orientation={orientation}
     >
-      <span className="eval-bar__score" aria-hidden="true">
+      <span
+        className={`eval-bar__score ${scoreAtBottom ? 'eval-bar__score--bottom' : 'eval-bar__score--top'} ${
+          whiteLeads ? 'eval-bar__score--dark' : 'eval-bar__score--light'
+        }`}
+        aria-hidden="true"
+      >
         {scoreText}
       </span>
       <div className="eval-bar__track" style={{ flexDirection }}>

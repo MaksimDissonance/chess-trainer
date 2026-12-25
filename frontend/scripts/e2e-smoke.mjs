@@ -188,6 +188,23 @@ try {
     /^([+−-]?\d|#|−#|1-0|0-1|0\.0)/.test((await page.locator('.eval-bar__score').innerText()).trim()),
     `в столбике оценки не видно числовой оценки: «${await page.locator('.eval-bar__score').innerText()}»`,
   );
+  const evalLook = await page.locator('.eval-bar').evaluate((el) => {
+    const score = el.querySelector('.eval-bar__score');
+    return {
+      win: Number(el.getAttribute('data-white-win')),
+      orientation: el.getAttribute('data-orientation'),
+      scoreClass: score?.className ?? '',
+    };
+  });
+  const expectBottom = (evalLook.orientation === 'white') === (evalLook.win >= 50);
+  assert(
+    evalLook.scoreClass.includes(expectBottom ? 'eval-bar__score--bottom' : 'eval-bar__score--top'),
+    `оценка должна быть у края ведущей стороны: ${JSON.stringify(evalLook)}`,
+  );
+  assert(
+    evalLook.scoreClass.includes(evalLook.win >= 50 ? 'eval-bar__score--dark' : 'eval-bar__score--light'),
+    `цвет оценки должен контрастировать с ведущей частью столбика: ${JSON.stringify(evalLook)}`,
+  );
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);
   const initialStatus = `${puzzle.sideToMove === 'black' ? 'Ход чёрных' : 'Ход белых'} — найдите лучшую комбинацию.`;
   assert((await statusText()).trim() === initialStatus, `в начале задачи ожидался текст «${initialStatus}», получили «${(await statusText()).trim()}»`);
