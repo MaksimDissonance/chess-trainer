@@ -34,17 +34,34 @@ interface ReviewNavProps {
   canNext: boolean;
   onPrev: () => void;
   onNext: () => void;
+  /** Доступные имена кнопок (для навигации по варианту теории — свои). */
+  prevLabel?: string;
+  nextLabel?: string;
+  /** Компактный вариант (внутри всплывающей теории). */
+  compact?: boolean;
 }
 
-/** Кнопки-стрелки под «Показать решение»: шаг назад/вперёд по ходам решения. */
-export function ReviewNav({ canPrev, canNext, onPrev, onNext }: ReviewNavProps) {
+/** Кнопки-стрелки «‹» / «›»: шаг назад/вперёд по ходам решения, истории или варианта теории. */
+export function ReviewNav({
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+  prevLabel = 'Предыдущий ход',
+  nextLabel = 'Следующий ход',
+  compact = false,
+}: ReviewNavProps) {
   return (
-    <div className="review-nav" role="group" aria-label="Перемещение по решению">
+    <div
+      className={`review-nav${compact ? ' review-nav--compact' : ''}`}
+      role="group"
+      aria-label="Перемещение по ходам"
+    >
       <button
         type="button"
         className="review-nav__btn"
-        aria-label="Предыдущий ход"
-        title="Предыдущий ход (←)"
+        aria-label={prevLabel}
+        title={`${prevLabel} (←)`}
         disabled={!canPrev}
         onClick={onPrev}
       >
@@ -53,8 +70,8 @@ export function ReviewNav({ canPrev, canNext, onPrev, onNext }: ReviewNavProps) 
       <button
         type="button"
         className="review-nav__btn"
-        aria-label="Следующий ход"
-        title="Следующий ход (→)"
+        aria-label={nextLabel}
+        title={`${nextLabel} (→)`}
         disabled={!canNext}
         onClick={onNext}
       >

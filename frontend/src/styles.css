@@ -686,6 +686,57 @@ button {
   transform: translateX(-2px) rotate(45deg);
 }
 
+/* Компактные стрелки внутри всплывающей теории: листают ходы выбранного варианта. */
+.review-nav--compact {
+  flex: 1;
+  gap: 6px;
+}
+
+.review-nav--compact .review-nav__btn {
+  height: 36px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+}
+
+.review-nav--compact .review-nav__btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.review-nav--compact .review-nav__chevron {
+  width: 8px;
+  height: 8px;
+  border-top-width: 2.5px;
+  border-right-width: 2.5px;
+}
+
+.theory-variant-nav {
+  position: sticky;
+  bottom: -12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px -12px -12px;
+  padding: 9px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0 0 10px 10px;
+  background: var(--panel-bg);
+}
+
+.theory-variant-nav__label {
+  flex: none;
+  color: var(--accent-text);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.theory-variant-nav__back {
+  flex: none;
+  font-size: 12px;
+}
+
 .panel__actions {
   display: flex;
   flex-direction: column;
@@ -940,6 +991,52 @@ button {
 .theory-move--active:hover {
   background: var(--accent);
   color: #1c2a10;
+}
+
+.theory__list--lines {
+  gap: 2px;
+  padding-left: 16px;
+}
+
+.theory__list--lines li {
+  margin-left: -4px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.theory__list--lines li:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.theory__list--lines li.theory-line--active,
+.theory__list--lines li.theory-line--active:hover {
+  background: rgba(129, 182, 76, 0.13);
+}
+
+/* Подпись варианта после тире («отравленная пешка»): выбор варианта для листания ходов. */
+.theory-variant-btn {
+  padding: 0 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #c3d3b2;
+  font: inherit;
+  text-decoration: underline dotted rgba(195, 211, 178, 0.55);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.theory-variant-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.theory-variant-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .theory-move-num {

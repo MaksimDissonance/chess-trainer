@@ -679,21 +679,80 @@ try {
     JSON.stringify(layoutAfterTheory) === JSON.stringify(layoutBeforeTheory),
     `раскрытие теории сдвинуло страницу: ${JSON.stringify(layoutBeforeTheory)} -> ${JSON.stringify(layoutAfterTheory)}`,
   );
-  // Ходы в теории кликабельны: показывают позицию на доске, «Вернуться к задаче» возвращает задачу.
+  // Ходы в теории кликабельны, а вариант можно выбрать и листать стрелками ‹/› и ←/→.
   const theoryMoves = page.locator('.theory__list--lines .theory-move');
   assert((await theoryMoves.count()) >= 10, 'в теории нет кликабельных ходов');
+  const waitBar = (text) =>
+    page.waitForFunction(
+      (needle) => (document.querySelector('.theory-preview-bar')?.textContent ?? '').includes(needle),
+      text,
+      { timeout: 3000 },
+    );
+  const navPrevTheory = page.getByRole('button', { name: 'Предыдущий ход', exact: true });
+  const navNextTheory = page.getByRole('button', { name: 'Следующий ход', exact: true });
+  const prevVariant = page.getByRole('button', { name: 'Предыдущий ход варианта', exact: true });
+  const nextVariant = page.getByRole('button', { name: 'Следующий ход варианта', exact: true });
+
+  // Клик по варианту «отравленная пешка» выбирает его целиком (исходная позиция варианта).
+  const poisonedVariant = page
+    .locator('.theory__list--lines li', { hasText: 'отравленная пешка' })
+    .locator('.theory-variant-btn');
+  await poisonedVariant.click();
+  await waitBar('отравленная пешка');
+  await waitBar('исходная позиция');
+  assert((await statusText()).includes('отравленная пешка'), 'статус не сообщает выбранный вариант');
+  assert((await statusText()).includes('исходная позиция'), 'статус не сообщает исходную позицию варианта');
+  // Всплывающие стрелки прямо в панели теории и дублирующие их стрелки под «Показать решение».
+  await page.locator('.theory-variant-nav').waitFor({ state: 'visible', timeout: 3000 });
+  assert((await page.locator('.theory-variant-nav__label').innerText()).includes('0 / 13 · начало'), 'нет счётчика шагов варианта');
+  assert(await navPrevTheory.isDisabled(), 'на исходной позиции варианта «Предыдущий ход» должен быть недоступен');
+  assert(!(await navNextTheory.isDisabled()), 'на исходной позиции варианта «Следующий ход» должен быть доступен');
+  assert(await prevVariant.isDisabled(), 'на исходной позиции варианта стрелка «‹» должна быть недоступна');
+  assert(!(await nextVariant.isDisabled()), 'на исходной позиции варианта стрелка «›» должна быть доступна');
+  await sleep(500);
+  const variantStartSnapshot = await boardSnapshot();
+  assert(variantStartSnapshot !== boardSnapshotBeforeTheory, 'выбор варианта не показал его исходную позицию');
+  // «›» в панели варианта — ход 1 (Nc3), → с клавиатуры — ход 2 (Bb4), ← — снова ход 1, «‹» — к началу.
+  await nextVariant.click();
+  await waitBar('ход 1 из');
+  assert((await page.locator('.theory-variant-nav__label').innerText()).includes('1 / 13 · Nc3'), 'счётчик не перешёл на ход 1 (Nc3)');
+  assert((await page.locator('.theory-move--active').innerText()).trim() === 'Nc3', 'активным должен быть ход Nc3');
+  await sleep(500);
+  const firstMoveSnapshot = await boardSnapshot();
+  assert(firstMoveSnapshot !== variantStartSnapshot, 'шаг вперёд по варианту не изменил позицию на доске');
+  await page.keyboard.press('ArrowRight');
+  await waitBar('ход 2 из');
+  assert((await page.locator('.theory-variant-nav__label').innerText()).includes('2 / 13 · Bb4'), 'клавиша → должна перевести на ход Bb4');
+  assert((await page.locator('.theory-move--active').innerText()).trim() === 'Bb4', 'активным должен стать ход Bb4');
+  await page.keyboard.press('ArrowLeft');
+  await waitBar('ход 1 из');
+  assert((await page.locator('.theory-variant-nav__label').innerText()).includes('1 / 13 · Nc3'), 'клавиша ← должна вернуть на ход Nc3');
+  assert((await page.locator('.theory-move--active').innerText()).trim() === 'Nc3', 'активным снова должен быть ход Nc3');
+  await sleep(500);
+  assert((await boardSnapshot()) === firstMoveSnapshot, 'возврат на ход 1 не совпал с первой позицией варианта');
+  await prevVariant.click();
+  await waitBar('исходная позиция');
+  assert(await prevVariant.isDisabled(), 'в начале варианта стрелка «‹» должна остаться недоступной');
+  assert(!(await nextVariant.isDisabled()), 'в начале варианта стрелка «›» должна быть доступна');
+  await page.getByRole('button', { name: 'К задаче', exact: true }).click();
+  await page.locator('.theory-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
+  await sleep(600);
+  assert((await boardSnapshot()) === boardSnapshotBeforeTheory, 'после возврата к задаче позиция на доске не восстановилась');
+
+  // Клик прямо по ходу (Bb4) открывает тот же вариант на нужном ходу; «Вернуться к задаче» работает и с плашки.
   await theoryMoves.nth(1).click();
-  await page.locator('.theory-preview-bar').waitFor({ state: 'visible', timeout: 3000 });
+  await waitBar('вариант Вейнваля');
+  await waitBar('ход 2 из 2');
   assert((await page.locator('.theory-preview-bar').innerText()).includes('Вернуться к задаче'), 'нет кнопки возврата к задаче');
-  assert((await statusText()).includes('Теория дебюта'), 'статус не сообщает о просмотре теории');
+  assert((await statusText()).includes('Теория:'), 'статус не сообщает о просмотре теории');
   assert((await theoryMoves.nth(1).getAttribute('aria-pressed')) === 'true', 'активный ход теории не подсвечен');
   await sleep(400);
   assert((await boardSnapshot()) !== boardSnapshotBeforeTheory, 'клик по ходу теории не изменил позицию на доске');
+  await page.locator('.theory__summary').click(); // закрываем всплывающую теорию, просмотр остаётся
   await page.getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
   await page.locator('.theory-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
   await sleep(600);
   assert((await boardSnapshot()) === boardSnapshotBeforeTheory, 'после возврата к задаче позиция на доске не восстановилась');
-  await page.locator('.theory__summary').click();
 
   // Заголовок «Дебюты» и вкладки опущены к доске (как заголовок в «Задачах»), без огромных разрывов.
   const gaps = {

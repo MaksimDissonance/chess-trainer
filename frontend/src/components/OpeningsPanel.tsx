@@ -2,7 +2,11 @@ import { useMemo } from 'react';
 import type { OpeningsMeta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
 import { historyLength, type SessionState } from '../puzzle/session';
-import { parseOpeningTheoryLine, type TheoryPreview } from '../puzzle/openingsTheory';
+import {
+  parseOpeningTheoryLine,
+  theoryPreviewAt,
+  type TheoryPreview,
+} from '../puzzle/openingsTheory';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
@@ -31,6 +35,8 @@ interface OpeningsPanelProps {
   onReviewPrev: () => void;
   onReviewNext: () => void;
   onTheoryPreview: (preview: TheoryPreview | null) => void;
+  onTheoryPrev: () => void;
+  onTheoryNext: () => void;
 }
 
 export function OpeningsPanel({
@@ -57,6 +63,8 @@ export function OpeningsPanel({
   onReviewPrev,
   onReviewNext,
   onTheoryPreview,
+  onTheoryPrev,
+  onTheoryNext,
 }: OpeningsPanelProps) {
   const opening = meta.openings.find((o) => o.id === openingId) ?? meta.openings[0];
   const situation =
@@ -76,10 +84,14 @@ export function OpeningsPanel({
   const showReviewNav = Boolean(session) && !loading && !revealing && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
+  const theoryTotal = theoryPreview ? theoryPreview.steps.length - 1 : 0;
+  const theoryStep = theoryPreview ? theoryPreview.steps[theoryPreview.step] : null;
   const status = theoryPreview
     ? {
         tone: 'idle' as const,
-        title: `Теория дебюта: позиция после хода ${theoryPreview.san}. Нажмите «Вернуться к задаче», чтобы продолжить.`,
+        title: theoryStep?.san
+          ? `Теория: ${theoryPreview.title} — ход ${theoryPreview.step} из ${theoryTotal} (${theoryStep.san}). Стрелки ←/→ листают ходы.`
+          : `Теория: ${theoryPreview.title} — исходная позиция. Нажмите «›» или →, чтобы листать ходы.`,
       }
     : viewingHistory && session && !isFinished
       ? {
@@ -128,53 +140,102 @@ export function OpeningsPanel({
           </ul>
           <div className="theory__subtitle">Основные варианты</div>
           <ul className="theory__list theory__list--lines">
-            {parsedLines.map((parsed, lineIndex) => (
-              <li key={lineIndex}>
-                {parsed.tokens.map((token, tokenIndex) => {
-                  const gap = tokenIndex > 0 ? ' ' : '';
-                  if (token.kind === 'text') {
+            {parsedLines.map((parsed, lineIndex) => {
+              const selected =
+                theoryPreview?.openingId === opening.id && theoryPreview.lineIndex === lineIndex;
+              const activeStep = selected
+                ? theoryPreview.steps[theoryPreview.step]
+                : null;
+              const activeKey = activeStep?.activeKey ?? null;
+              return (
+                <li
+                  key={lineIndex}
+                  className={`theory-line${selected ? ' theory-line--active' : ''}`}
+                  onClick={(event) => {
+                    // Клик по тексту строки выбирает вариант целиком (позиция до первого хода).
+                    if ((event.target as HTMLElement).closest('button')) return;
+                    onTheoryPreview(theoryPreviewAt(opening.id, lineIndex, parsed, 0));
+                  }}
+                >
+                  {parsed.tokens.map((token, tokenIndex) => {
+                    const gap = tokenIndex > 0 ? ' ' : '';
+                    if (token.kind === 'text') {
+                      return (
+                        <span key={tokenIndex}>
+                          {gap}
+                          {token.text}
+                        </span>
+                      );
+                    }
+                    const moveIndex = parsed.moves.indexOf(token);
+                    const active = activeKey === `${lineIndex}-${moveIndex}`;
                     return (
                       <span key={tokenIndex}>
                         {gap}
-                        {token.text}
+                        {token.moveNumber !== null && (
+                          <span className="theory-move-num">{token.moveNumber}.</span>
+                        )}
+                        <button
+                          type="button"
+                          className={`theory-move${active ? ' theory-move--active' : ''}`}
+                          title={`Показать на доске позицию после хода ${token.san}`}
+                          aria-pressed={active}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onTheoryPreview(
+                              theoryPreviewAt(opening.id, lineIndex, parsed, moveIndex + 1),
+                            );
+                          }}
+                        >
+                          {token.san}
+                        </button>
                       </span>
                     );
-                  }
-                  const moveIndex = parsed.moves.indexOf(token);
-                  const key = `${lineIndex}-${moveIndex}`;
-                  const active = theoryPreview?.activeKey === key;
-                  return (
-                    <span key={tokenIndex}>
-                      {gap}
-                      {token.moveNumber !== null && (
-                        <span className="theory-move-num">{token.moveNumber}.</span>
-                      )}
+                  })}
+                  {parsed.note && (
+                    <>
+                      {' — '}
                       <button
                         type="button"
-                        className={`theory-move${active ? ' theory-move--active' : ''}`}
-                        title={`Показать на доске позицию после хода ${token.san}`}
-                        aria-pressed={active}
-                        onClick={() => {
-                          if (active) {
-                            onTheoryPreview(null);
-                          } else {
-                            onTheoryPreview({
-                              fen: token.fenAfter,
-                              lastMove: token.lastMove,
-                              san: token.san,
-                              activeKey: key,
-                            });
-                          }
+                        className="theory-variant-btn"
+                        title="Выбрать вариант и листать его ходы стрелками"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onTheoryPreview(theoryPreviewAt(opening.id, lineIndex, parsed, 0));
                         }}
                       >
-                        {token.san}
+                        {parsed.note}
                       </button>
-                    </span>
-                  );
-                })}
-              </li>
-            ))}
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
+          {theoryPreview && theoryPreview.openingId === opening.id && (
+            <div className="theory-variant-nav">
+              <span className="theory-variant-nav__label">
+                {theoryPreview.step} / {theoryTotal} · {theoryStep?.san ?? 'начало'}
+              </span>
+              <ReviewNav
+                compact
+                prevLabel="Предыдущий ход варианта"
+                nextLabel="Следующий ход варианта"
+                canPrev={theoryPreview.step > 0}
+                canNext={theoryPreview.step < theoryTotal}
+                onPrev={onTheoryPrev}
+                onNext={onTheoryNext}
+              />
+              <button
+                type="button"
+                className="link-btn theory-variant-nav__back"
+                title="Вернуться к задаче"
+                onClick={() => onTheoryPreview(null)}
+              >
+                К задаче
+              </button>
+            </div>
+          )}
         </div>
       </details>
 
@@ -214,7 +275,12 @@ export function OpeningsPanel({
 
       {theoryPreview && (
         <div className="theory-preview-bar" role="status">
-          <span>На доске: теория — позиция после хода {theoryPreview.san}</span>
+          <span>
+            На доске: теория — {theoryPreview.title}
+            {theoryStep?.san
+              ? `, ход ${theoryPreview.step} из ${theoryTotal} (${theoryStep.san})`
+              : ', исходная позиция'}
+          </span>
           <button type="button" className="link-btn" onClick={() => onTheoryPreview(null)}>
             Вернуться к задаче
           </button>
@@ -266,12 +332,16 @@ export function OpeningsPanel({
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>
-        {showReviewNav && !theoryPreview && (
+        {(showReviewNav || theoryPreview) && (
           <ReviewNav
-            canPrev={reviewCurrent > 0}
-            canNext={reviewCurrent < reviewTotal}
-            onPrev={onReviewPrev}
-            onNext={onReviewNext}
+            canPrev={theoryPreview ? theoryPreview.step > 0 : reviewCurrent > 0}
+            canNext={
+              theoryPreview
+                ? theoryPreview.step < theoryPreview.steps.length - 1
+                : reviewCurrent < reviewTotal
+            }
+            onPrev={theoryPreview ? onTheoryPrev : onReviewPrev}
+            onNext={theoryPreview ? onTheoryNext : onReviewNext}
           />
         )}
       </div>

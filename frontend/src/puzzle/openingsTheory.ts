@@ -21,15 +21,30 @@ export interface ParsedTheoryLine {
   tokens: TheoryToken[];
   /** Ходы строки по порядку (индекс используется для ключа активного хода). */
   moves: TheoryMoveToken[];
+  /** Позиция до первого хода варианта (после подразумеваемого начала дебюта). */
+  baseFen: string;
+  baseLastMove: [string, string] | null;
+  /** Примечание после тире: «вариант Вейнваля (C15)», ««отравленная пешка» (C18)». */
+  note: string;
 }
 
-/** Позиция на доске после клика по ходу теории (показывается вместо задачи). */
-export interface TheoryPreview {
+export interface TheoryVariantStep {
   fen: string;
-  lastMove: [string, string];
-  san: string;
-  /** Ключ «номер строки-номер хода в строке» для подсветки активного хода. */
-  activeKey: string;
+  lastMove: [string, string] | null;
+  /** Ключ активного хода «строка-ход» (null для исходной позиции варианта). */
+  activeKey: string | null;
+  san: string | null;
+}
+
+/** Выбранный вариант теории и текущий шаг в нём. */
+export interface TheoryPreview {
+  openingId: string;
+  lineIndex: number;
+  /** 0 — позиция до первого хода варианта, 1…moves.length — после хода с этим номером. */
+  step: number;
+  /** Подпись варианта: примечание после тире или «вариант N». */
+  title: string;
+  steps: TheoryVariantStep[];
 }
 
 // Строки французской защиты в теории начинаются с 3-го хода:
@@ -46,15 +61,18 @@ const IMPLIED_PREFIX: Record<string, string[]> = {
  */
 export function parseOpeningTheoryLine(openingId: string, line: string): ParsedTheoryLine {
   const board = new Chess();
+  let baseLastMove: [string, string] | null = null;
   for (const san of IMPLIED_PREFIX[openingId] ?? []) {
-    board.move(san);
+    const applied = board.move(san);
+    baseLastMove = [applied.from, applied.to];
   }
+  const baseFen = board.fen();
   const tokens: TheoryToken[] = [];
   const moves: TheoryMoveToken[] = [];
-  // Примечание после тире («— вариант …») оставляем текстом.
-  const dashMatch = line.match(/^(.*?)(\s+—\s+.*)$/);
-  const movesPart = dashMatch ? dashMatch[1] : line;
-  const notePart = dashMatch ? dashMatch[2] : '';
+  // Примечание после тире («— вариант …») оставляем отдельной подписью варианта.
+  const dashMatch = /\s+—\s+/.exec(line);
+  const movesPart = dashMatch ? line.slice(0, dashMatch.index) : line;
+  const note = dashMatch ? line.slice(dashMatch.index + dashMatch[0].length).trim() : '';
   for (const raw of movesPart.split(/\s+/)) {
     if (!raw) continue;
     const numbered = raw.match(/^(\d+)\.(.+)$/);
@@ -80,6 +98,41 @@ export function parseOpeningTheoryLine(openingId: string, line: string): ParsedT
       tokens.push({ kind: 'text', text: raw });
     }
   }
-  if (notePart) tokens.push({ kind: 'text', text: notePart });
-  return { tokens, moves };
+  return { tokens, moves, baseFen, baseLastMove, note };
+}
+
+/** Собирает состояние просмотра варианта для шага step (0 — до первого хода). */
+export function theoryPreviewAt(
+  openingId: string,
+  lineIndex: number,
+  parsed: ParsedTheoryLine,
+  step: number,
+): TheoryPreview {
+  const steps: TheoryVariantStep[] = [
+    {
+      fen: parsed.baseFen,
+      lastMove: parsed.baseLastMove,
+      activeKey: null,
+      san: null,
+    },
+    ...parsed.moves.map((move, moveIndex) => ({
+      fen: move.fenAfter,
+      lastMove: move.lastMove,
+      activeKey: `${lineIndex}-${moveIndex}`,
+      san: move.san,
+    })),
+  ];
+  const clamped = Math.max(0, Math.min(steps.length - 1, step));
+  return {
+    openingId,
+    lineIndex,
+    step: clamped,
+    title: parsed.note || `вариант ${lineIndex + 1}`,
+    steps,
+  };
+}
+
+/** Текущий шаг выбранного варианта теории. */
+export function theoryPreviewStep(preview: TheoryPreview): TheoryVariantStep {
+  return preview.steps[preview.step] ?? preview.steps[0];
 }

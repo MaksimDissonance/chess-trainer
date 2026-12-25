@@ -1,10 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
-import { parseOpeningTheoryLine, type TheoryMoveToken } from './openingsTheory';
+import {
+  parseOpeningTheoryLine,
+  theoryPreviewAt,
+  type TheoryMoveToken,
+} from './openingsTheory';
 
 function moveTokens(openingId: string, line: string): TheoryMoveToken[] {
   return parseOpeningTheoryLine(openingId, line).moves;
 }
+
+describe('theoryPreviewAt', () => {
+  it('шаги варианта: 0 — позиция после подразумеваемого начала, далее после каждого хода', () => {
+    const parsed = parseOpeningTheoryLine('french', '3.Nc3 Bb4 — вариант Вейнваля (C15)');
+    const preview = theoryPreviewAt('french', 2, parsed, 0);
+    expect(preview.title).toBe('вариант Вейнваля (C15)');
+    expect(preview.steps).toHaveLength(3);
+    expect(preview.steps[0]).toEqual({
+      fen: parsed.baseFen,
+      lastMove: ['d7', 'd5'],
+      activeKey: null,
+      san: null,
+    });
+    expect(preview.steps[1]).toEqual({
+      fen: parsed.moves[0].fenAfter,
+      lastMove: ['b1', 'c3'],
+      activeKey: '2-0',
+      san: 'Nc3',
+    });
+    expect(preview.steps[2].activeKey).toBe('2-1');
+    expect(preview.steps[2].san).toBe('Bb4');
+    // шаг прижимается к границам варианта
+    expect(theoryPreviewAt('french', 2, parsed, 99).step).toBe(2);
+    expect(theoryPreviewAt('french', 2, parsed, -5).step).toBe(0);
+  });
+
+  it('без примечания подпись — «вариант N», начало лондонской строки — начальная позиция', () => {
+    const parsed = parseOpeningTheoryLine('london', '1.d4 d5 2.Nf3 Nf6');
+    const preview = theoryPreviewAt('london', 4, parsed, 1);
+    expect(preview.title).toBe('вариант 5');
+    expect(preview.steps[0].fen).toBe(new Chess().fen());
+    expect(preview.steps[0].lastMove).toBeNull();
+    expect(preview.step).toBe(1);
+    expect(preview.steps[1].san).toBe('d4');
+  });
+});
 
 describe('parseOpeningTheoryLine', () => {
   it('разбирает строку французской защиты с подразумеваемым началом 1.e4 e6 2.d4 d5', () => {
@@ -19,10 +59,11 @@ describe('parseOpeningTheoryLine', () => {
     expect(parsed.moves[1].moveNumber).toBeNull();
     expect(parsed.moves[1].lastMove).toEqual(['f8', 'b4']);
 
-    // примечание после тире остаётся текстом
-    const texts = parsed.tokens.filter((t) => t.kind === 'text').map((t) => (t.kind === 'text' ? t.text : ''));
-    expect(texts.join(' ')).toContain('вариант Вейнваля');
-    expect(texts.join(' ')).not.toContain('Nc3');
+    // примечание после тире вынесено в note и не попадает в ходы
+    expect(parsed.note).toBe('вариант Вейнваля (C15)');
+    expect(parsed.baseFen).not.toBe(new Chess().fen());
+    expect(parsed.baseLastMove).toEqual(['d7', 'd5']);
+    expect(parsed.tokens.some((t) => t.kind === 'text' && t.text.includes('Вейнваля'))).toBe(false);
   });
 
   it('разбирает длинную строку с шахом, взятием и рокировкой', () => {

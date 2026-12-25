@@ -21,7 +21,7 @@ import {
 } from './puzzle/rating';
 import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
 import { historyPosition } from './puzzle/session';
-import type { TheoryPreview } from './puzzle/openingsTheory';
+import { theoryPreviewStep, type TheoryPreview } from './puzzle/openingsTheory';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -359,6 +359,17 @@ export default function App() {
     revealOpening();
   }, [revealOpening]);
 
+  // Стрелки в выбранном варианте теории: шаг назад/вперёд по его ходам.
+  const handleTheoryPrev = useCallback(() => {
+    setTheoryPreview((prev) => (prev && prev.step > 0 ? { ...prev, step: prev.step - 1 } : prev));
+  }, []);
+
+  const handleTheoryNext = useCallback(() => {
+    setTheoryPreview((prev) =>
+      prev && prev.step < prev.steps.length - 1 ? { ...prev, step: prev.step + 1 } : prev,
+    );
+  }, []);
+
   const handleResetStats = useCallback(() => {
     resetTacticsStats();
     resetOpeningStats();
@@ -389,8 +400,9 @@ export default function App() {
   const orientation = isTheoryView
     ? theory.ourColor
     : (activeSession?.playerColor ?? 'white');
-  // Просмотр хода из теории дебюта (только на вкладке «Задачи» раздела «Дебюты»).
+  // Просмотр варианта из теории дебюта (только на вкладке «Задачи» раздела «Дебюты»).
   const preview = mode === 'openings' && openingsTab === 'puzzles' ? theoryPreview : null;
+  const previewStep = preview ? theoryPreviewStep(preview) : null;
   // Доска показывает позицию из истории текущей попытки: по умолчанию — текущую/конечную
   // (reviewStep = historyLength), а стрелками можно вернуться на ход назад и вперёд.
   const reviewView = activeSession
@@ -398,13 +410,13 @@ export default function App() {
     : null;
   const boardFen = isTheoryView
     ? theory.fen
-    : preview
-      ? preview.fen
+    : previewStep
+      ? previewStep.fen
       : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
   const boardLastMove = isTheoryView
     ? theory.lastMove
-    : preview
-      ? preview.lastMove
+    : previewStep
+      ? previewStep.lastMove
       : activeRunner.revealFrame
         ? activeRunner.revealFrame.lastMove
         : (reviewView?.lastMove ?? null);
@@ -431,31 +443,36 @@ export default function App() {
         : undefined;
   const handleBoardMove = isTheoryView ? handleTheoryMove : activeRunner.handleMove;
 
-  // Стрелки клавиатуры ← / → листают историю ходов задачи (те же действия, что у кнопок «‹» / «›»).
+  // Стрелки клавиатуры ← / → листают историю ходов задачи или ходы выбранного варианта теории
+  // (те же действия, что у кнопок «‹» / «›»).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (mode === 'settings') return;
       if (mode === 'openings' && openingsTab !== 'puzzles') return;
-      if (theoryPreview) return;
       const target = event.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
         if (target.closest('.rating-select__menu')) return;
       }
-      if (activeRunner.loading || activeRunner.revealing) return;
-      if (event.key === 'ArrowLeft') {
+      const isLeft = event.key === 'ArrowLeft';
+      const isRight = event.key === 'ArrowRight';
+      if (!isLeft && !isRight) return;
+      if (theoryPreview) {
         event.preventDefault();
-        activeRunner.handleReviewPrev();
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        activeRunner.handleReviewNext();
+        if (isLeft) handleTheoryPrev();
+        else handleTheoryNext();
+        return;
       }
+      if (activeRunner.loading || activeRunner.revealing) return;
+      event.preventDefault();
+      if (isLeft) activeRunner.handleReviewPrev();
+      else activeRunner.handleReviewNext();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, openingsTab, activeRunner, theoryPreview]);
+  }, [mode, openingsTab, activeRunner, theoryPreview, handleTheoryPrev, handleTheoryNext]);
 
   const fatalError = mode === 'tactics' ? metaError : null;
   const title =
@@ -587,6 +604,8 @@ export default function App() {
                     onReviewPrev={openingRunner.handleReviewPrev}
                     onReviewNext={openingRunner.handleReviewNext}
                     onTheoryPreview={setTheoryPreview}
+                    onTheoryPrev={handleTheoryPrev}
+                    onTheoryNext={handleTheoryNext}
                   />
                 ) : (
                   <section className="panel" aria-label="Дебюты">
