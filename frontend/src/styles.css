@@ -197,16 +197,55 @@ button {
 }
 
 .board-column {
+  display: flex;
   flex: 0 0 auto;
-  width: var(--board-size);
+  align-items: stretch;
+  gap: 10px;
+  width: calc(var(--board-size) + 28px);
   max-width: 100%;
+}
+
+/* Столбик оценки слева от доски: белая доля примыкает к стороне белых. */
+.eval-bar {
+  position: relative;
+  display: flex;
+  flex: 0 0 18px;
+  flex-direction: column;
+  width: 18px;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  background: #1f1e1c;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+.eval-bar__fill {
+  width: 100%;
+  min-height: 0;
+  transition: height 0.25s ease;
+}
+
+.eval-bar__fill--white {
+  background: #f1eee6;
+}
+
+.eval-bar__fill--black {
+  background: #2b2a28;
+}
+
+.eval-bar[data-eval='loading'],
+.eval-bar[data-eval='unavailable'] {
+  opacity: 0.6;
 }
 
 /* ---------- Доска ---------- */
 
 .board-wrap {
   position: relative;
-  width: 100%;
+  flex: 0 0 var(--board-size);
+  width: var(--board-size);
+  max-width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: 6px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
@@ -1702,7 +1741,17 @@ button {
   }
 
   .board-column {
+    width: calc(min(92vw, 680px) + 24px);
+  }
+
+  .board-wrap {
+    flex: 0 0 auto;
     width: min(92vw, 680px);
+  }
+
+  .eval-bar {
+    flex-basis: 14px;
+    width: 14px;
   }
 
   .panel {

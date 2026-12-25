@@ -4,6 +4,7 @@ import type { Api } from 'chessground/api';
 import type { Color, Key } from 'chessground/types';
 import { Chess } from 'chess.js';
 import { computeBlockerSquares } from '../puzzle/boardHints';
+import { EvalBar } from './EvalBar';
 
 export type BoardColor = 'white' | 'black';
 export type PromoRole = 'q' | 'r' | 'b' | 'n';
@@ -209,10 +210,12 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
   const wrongMark = wrongSquares && showWrongMark ? squareToXY(wrongSquares[1], orientation) : null;
 
   return (
-    <div className="board-wrap">
-      <div className="board-host" ref={hostRef} />
+    <>
+      <EvalBar fen={fen} orientation={orientation} />
+      <div className="board-wrap">
+        <div className="board-host" ref={hostRef} />
 
-      <div className="board-overlay" aria-hidden="true">
+        <div className="board-overlay" aria-hidden="true">
         {FILES.map((_, x) => {
           const square = orientation === 'white' ? `${FILES[x]}1` : `${FILES[7 - x]}8`;
           return (
@@ -285,6 +288,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
           ))}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
