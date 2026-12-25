@@ -142,6 +142,10 @@ try {
     /^\d+(\.\d+)?$/.test((await page.locator('.eval-bar').getAttribute('data-white-win')) ?? ''),
     'у готового столбика оценки нет доли белых data-white-win',
   );
+  assert(
+    /^([+−]\d|#|−#|1-0|0-1|0\.0)/.test((await page.locator('.eval-bar__score').innerText()).trim()),
+    `в столбике оценки не видно числовой оценки: «${await page.locator('.eval-bar__score').innerText()}»`,
+  );
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);
   const initialStatus = `${puzzle.sideToMove === 'black' ? 'Ход чёрных' : 'Ход белых'} — найдите лучшую комбинацию.`;
   assert((await statusText()).trim() === initialStatus, `в начале задачи ожидался текст «${initialStatus}», получили «${(await statusText()).trim()}»`);
@@ -1596,6 +1600,59 @@ try {
   await page.locator('.panel--games').getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
   await page.locator('.game-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
   assert((await page.locator('.panel--games .status-text').innerText()).includes('Верно!'), 'после возврата из варианта статус не вернулся');
+
+  // Продолжение варианта: Stockfish отвечает, игрок продолжает выигрывать, стрелки листают историю.
+  await page.locator('.panel--games').getByRole('button', { name: 'Продолжить вариант', exact: true }).click();
+  await page.locator('.game-continuation').waitFor({ state: 'visible', timeout: 5000 });
+  await page.waitForFunction(() => {
+    const status = document.querySelector('.panel--games .status-text')?.textContent ?? '';
+    const moves = document.querySelectorAll('.game-continuation .solution-move').length;
+    return (
+      (!status.includes('отвечает')) &&
+      moves >= 1 &&
+      (status.includes('Продолжение варианта — ваш ход') ||
+        status.includes('Мат') ||
+        status.includes('Ничья'))
+    );
+  }, null, { timeout: 15000 });
+  const contMoves = (await page.locator('.game-continuation .solution-move').allInnerTexts()).map((t) => t.trim());
+  assert(contMoves.length >= 1, 'Stockfish не сделал ответный ход в продолжении варианта');
+  assert((await page.locator('.panel--games .status-text').innerText()).includes('Продолжение варианта'), 'нет статуса продолжения варианта');
+  const contChess = new Chess(task.fen);
+  contChess.move({
+    from: task.bestUci.slice(0, 2),
+    to: task.bestUci.slice(2, 4),
+    ...(task.bestUci.length > 4 ? { promotion: task.bestUci[4] } : {}),
+  });
+  for (const san of contMoves) contChess.move(san);
+  const contStatusBefore = await page.locator('.panel--games .status-text').innerText();
+  if (!contStatusBefore.includes('Мат') && !contStatusBefore.includes('Ничья')) {
+    const userMove = contChess.moves({ verbose: true })[0];
+    assert(userMove, 'в продолжении варианта нет легального хода игрока');
+    await clickSquare(userMove.from);
+    await clickSquare(userMove.to);
+    if (userMove.promotion) {
+      await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: 'Ферзь', exact: true }).click();
+    }
+    await page.waitForFunction((n) => {
+      const moves = document.querySelectorAll('.game-continuation .solution-move').length;
+      const status = document.querySelector('.panel--games .status-text')?.textContent ?? '';
+      return moves >= n + 2 || status.includes('Мат') || status.includes('Ничья');
+    }, contMoves.length, { timeout: 15000 });
+    await page.waitForFunction(() => !((document.querySelector('.panel--games .status-text')?.textContent ?? '').includes('отвечает')), null, { timeout: 10000 });
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => (document.querySelector('.panel--games .status-text')?.textContent ?? '').includes('Просмотр: ход'), null, { timeout: 3000 });
+    const contNavNext = page.locator('.panel--games').getByRole('button', { name: 'Следующий ход', exact: true });
+    assert(!(await contNavNext.isDisabled()), 'в просмотре истории продолжения стрелка «›» должна быть доступна');
+    await contNavNext.click();
+    await page.waitForFunction(() => !((document.querySelector('.panel--games .status-text')?.textContent ?? '').includes('Просмотр: ход')), null, { timeout: 3000 });
+  }
+  await page.locator('.panel--games').getByRole('button', { name: 'Вернуться к разбору', exact: true }).click();
+  await page.locator('.game-analysis').waitFor({ state: 'visible', timeout: 3000 });
+  assert((await page.locator('.panel--games .status-text').innerText()).includes('Верно!'), 'после выхода из продолжения варианта не вернулся разбор');
+  assert((await page.locator('.eval-bar__score').innerText()).trim().length > 0, 'в продолжении пропала числовая оценка');
+  log('продолжение варианта: Stockfish ответил, ход игрока и ответ движка, стрелки истории, возврат к разбору');
 
   // Вторая (последняя) задача: «Показать ответ» → экран «Все ошибки пройдены» → «Начать заново».
   await page.locator('.panel--games').getByRole('button', { name: 'Следующая ошибка', exact: true }).click();

@@ -209,3 +209,85 @@ export function gameStatusText(state: GameAttemptState, mistake: GameMistake): s
       return `Ответ: лучший ход — ${mistake.bestSan}.`;
   }
 }
+
+// ---------- Продолжение варианта против Stockfish ----------
+
+export interface ContinuationResult {
+  finished: boolean;
+  text: string | null;
+  userWon: boolean | null;
+}
+
+export interface ContinuationState {
+  active: boolean;
+  side: PlayerColor;
+  /** Шаги продолжения: 0 — стартовая позиция (после лучшего хода), дальше — ходы. */
+  steps: SanLineStep[];
+  thinking: boolean;
+  error: string | null;
+  resultText: string | null;
+  finished: boolean;
+  userWon: boolean | null;
+}
+
+export function continuationTurn(fen: string): PlayerColor {
+  return new Chess(fen).turn() === 'w' ? 'white' : 'black';
+}
+
+/** Итог партии в продолжении варианта с точки зрения пользователя. */
+export function continuationResult(fen: string, userColor: PlayerColor): ContinuationResult {
+  const chess = new Chess(fen);
+  if (!chess.isGameOver()) return { finished: false, text: null, userWon: null };
+  if (chess.isCheckmate()) {
+    const sideToMove: PlayerColor = chess.turn() === 'w' ? 'white' : 'black';
+    const userWon = sideToMove !== userColor;
+    return {
+      finished: true,
+      userWon,
+      text: userWon ? 'Мат! Позиция выиграна.' : 'Мат — Stockfish выиграл.',
+    };
+  }
+  return {
+    finished: true,
+    userWon: false,
+    text: chess.isStalemate() ? 'Ничья: пат.' : 'Ничья.',
+  };
+}
+
+/** Начинает продолжение с позиции после засчитанного/показанного хода. */
+export function startContinuationState(
+  mistake: GameMistake,
+  attempt: GameAttemptState,
+): ContinuationState {
+  const side = mistake.color;
+  const steps: SanLineStep[] = [
+    { fen: attempt.fen, lastMove: attempt.lastMove, san: null },
+  ];
+  const result = continuationResult(attempt.fen, side);
+  return {
+    active: true,
+    side,
+    steps,
+    thinking: false,
+    error: null,
+    resultText: result.text,
+    finished: result.finished,
+    userWon: result.userWon,
+  };
+}
+
+/** Добавляет ход (игрока или Stockfish) в продолжение и пересчитывает итог. */
+export function appendContinuationStep(
+  state: ContinuationState,
+  step: SanLineStep,
+): ContinuationState {
+  const steps = [...state.steps, step];
+  const result = continuationResult(step.fen, state.side);
+  return {
+    ...state,
+    steps,
+    resultText: result.text,
+    finished: result.finished,
+    userWon: result.userWon,
+  };
+}

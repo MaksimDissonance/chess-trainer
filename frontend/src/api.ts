@@ -233,6 +233,12 @@ export interface EvalScore {
   win: number;
 }
 
+export interface EngineMove {
+  bestUci: string;
+  bestSan: string;
+  fenAfter: string;
+}
+
 export type GameClassification = 'inaccuracy' | 'mistake' | 'blunder';
 export type GameSide = 'both' | 'white' | 'black';
 export type GameAnalysisStatus = 'queued' | 'analyzing' | 'done' | 'error';
@@ -332,6 +338,17 @@ export async function fetchEval(fen: string, signal?: AbortSignal): Promise<Eval
   const response = await fetch(`/api/eval?${query.toString()}`, { signal });
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as EvalScore;
+}
+
+export async function fetchEngineMove(
+  fen: string,
+  movetimeMs = 300,
+  signal?: AbortSignal,
+): Promise<EngineMove> {
+  const query = new URLSearchParams({ fen, movetime_ms: String(movetimeMs) });
+  const response = await fetch(`/api/engine/move?${query.toString()}`, { signal });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as EngineMove;
 }
 
 export async function fetchGames(): Promise<GamesList> {

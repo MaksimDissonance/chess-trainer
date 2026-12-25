@@ -497,6 +497,120 @@ function TrainingView({ trainer }: GamesPanelProps) {
     return <p className="motif-desc">Загружаем задачу…</p>;
   }
 
+  const sourceGame = trainer.games.find((game) => game.id === task.gameId) ?? null;
+  const sourceText = sourceGame
+    ? `${sourceGame.white} — ${sourceGame.black}`
+    : `Партия ${task.gameId}`;
+  const trainerHead = (
+    <div className="game-trainer-head">
+      <span className="badge">Ошибка {trainer.taskNumber} из {tasks.length}</span>
+      {trainer.filterGameId !== null && (
+        <>
+          <span className="badge">
+            {filterGame ? `${filterGame.white} — ${filterGame.black}` : sourceText}
+          </span>
+          <button type="button" className="link-btn" onClick={trainer.openTrainingAll}>
+            Все партии
+          </button>
+        </>
+      )}
+    </div>
+  );
+  const sourceBlock = (
+    <div className="game-source">
+      {sourceGame ? (
+        <>
+          <PlayerName
+            name={sourceGame.white}
+            elo={null}
+            isMe={isMySide(sourceGame, 'white', trainer.nickname)}
+          />
+          <span> — </span>
+          <PlayerName
+            name={sourceGame.black}
+            elo={null}
+            isMe={isMySide(sourceGame, 'black', trainer.nickname)}
+          />
+        </>
+      ) : (
+        sourceText
+      )}
+    </div>
+  );
+
+  const continuation = trainer.continuation;
+  if (trainer.continuationActive && continuation) {
+    const contMoves = continuation.steps.slice(1).map((step) => step.san ?? '');
+    const contViewing = trainer.viewingHistory;
+    let contTone = 'player';
+    let contText = 'Продолжение варианта — ваш ход.';
+    if (contViewing) {
+      contTone = 'idle';
+      contText = `Просмотр: ход ${trainer.reviewStep} из ${trainer.historyTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`;
+    } else if (continuation.error) {
+      contTone = 'wrong';
+      contText = `Не удалось продолжить вариант: ${continuation.error}`;
+    } else if (continuation.finished && continuation.resultText) {
+      contTone = continuation.userWon ? 'solved' : 'idle';
+      contText = continuation.resultText;
+    } else if (continuation.thinking) {
+      contTone = 'loading';
+      contText = 'Stockfish отвечает…';
+    }
+    const contActivePly = contViewing ? trainer.reviewStep : contMoves.length;
+    return (
+      <>
+        {trainerHead}
+        <div
+          className={`status-card status-card--${contTone}${continuation.thinking ? ' status-card--dim' : ''}`}
+          aria-live="polite"
+        >
+          <div className="puzzle-meta">
+            <span className={`game-badge game-badge--${classificationTone(task.classification)}`}>
+              {classificationLabel(task.classification)}
+            </span>
+            <span className="badge">Ход {sideLabel(task.color)}</span>
+            <span className="badge">Продолжение варианта</span>
+          </div>
+          <div className="status-text">{contText}</div>
+          {sourceBlock}
+          <div className="game-continuation">
+            <div className="field__label">Продолжение варианта</div>
+            {contMoves.length > 0 ? (
+              <SolutionLine
+                moves={contMoves}
+                activePly={contActivePly}
+                onSelect={trainer.previewContinuationMove}
+              />
+            ) : (
+              <p className="game-continuation__empty">
+                {continuation.thinking
+                  ? 'Stockfish думает…'
+                  : 'Сделайте ход — Stockfish ответит лучшим продолжением.'}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="panel__actions">
+          <button type="button" className="btn btn--primary" onClick={trainer.skipOrNext}>
+            Следующая ошибка
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={trainer.exitContinuation}>
+            Вернуться к разбору
+          </button>
+          {trainer.historyTotal > 0 && (
+            <ReviewNav
+              canPrev={trainer.reviewStep > 0}
+              canNext={trainer.reviewStep < trainer.historyTotal}
+              onPrev={trainer.handleReviewPrev}
+              onNext={trainer.handleReviewNext}
+            />
+          )}
+        </div>
+      </>
+    );
+  }
+
   const showAnalysis = attempt.phase === 'solved' || attempt.phase === 'revealed';
   const statusTone =
     attempt.phase === 'wrong'
@@ -524,26 +638,9 @@ function TrainingView({ trainer }: GamesPanelProps) {
   const showNav = previewing || trainer.historyTotal > 0;
   const navCanPrev = previewing ? previewStep > 0 : trainer.reviewStep > 0;
   const navCanNext = previewing ? previewStep < previewTotal : trainer.reviewStep < trainer.historyTotal;
-  const sourceGame = trainer.games.find((game) => game.id === task.gameId) ?? null;
-  const sourceText = sourceGame
-    ? `${sourceGame.white} — ${sourceGame.black}`
-    : `Партия ${task.gameId}`;
-
   return (
     <>
-      <div className="game-trainer-head">
-        <span className="badge">Ошибка {trainer.taskNumber} из {tasks.length}</span>
-        {trainer.filterGameId !== null && (
-          <>
-            <span className="badge">
-              {filterGame ? `${filterGame.white} — ${filterGame.black}` : sourceText}
-            </span>
-            <button type="button" className="link-btn" onClick={trainer.openTrainingAll}>
-              Все партии
-            </button>
-          </>
-        )}
-      </div>
+      {trainerHead}
 
       {preview && (
         <div className="game-preview-bar" role="status">
@@ -571,25 +668,7 @@ function TrainingView({ trainer }: GamesPanelProps) {
           </span>
         </div>
         <div className="status-text">{statusText}</div>
-        <div className="game-source">
-          {sourceGame ? (
-            <>
-              <PlayerName
-                name={sourceGame.white}
-                elo={null}
-                isMe={isMySide(sourceGame, 'white', trainer.nickname)}
-              />
-              <span> — </span>
-              <PlayerName
-                name={sourceGame.black}
-                elo={null}
-                isMe={isMySide(sourceGame, 'black', trainer.nickname)}
-              />
-            </>
-          ) : (
-            sourceText
-          )}
-        </div>
+        {sourceBlock}
         {showAnalysis && <AnalysisCard trainer={trainer} task={task} attempt={attempt} />}
       </div>
 
@@ -638,6 +717,12 @@ function TrainingView({ trainer }: GamesPanelProps) {
         {(attempt.phase === 'player' || attempt.phase === 'wrong') && (
           <button type="button" className="btn btn--secondary" onClick={trainer.reveal}>
             Показать ответ
+          </button>
+        )}
+
+        {showAnalysis && (
+          <button type="button" className="btn btn--secondary" onClick={trainer.startContinuation}>
+            Продолжить вариант
           </button>
         )}
 

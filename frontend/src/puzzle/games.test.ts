@@ -2,10 +2,13 @@ import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import type { GameMistake, GameSummary } from '../api';
 import {
+  appendContinuationStep,
   applyGameMove,
   buildPvPreview,
   classificationLabel,
   classificationTone,
+  continuationResult,
+  continuationTurn,
   DEFAULT_GAME_SETTINGS,
   gameHistoryLength,
   gameHistoryPosition,
@@ -13,6 +16,7 @@ import {
   isMySide,
   restartGameAttempt,
   revealGameAttempt,
+  startContinuationState,
   startGameAttempt,
 } from './games';
 
@@ -214,5 +218,75 @@ describe('попытка: player → wrong → restart / solved / revealed', () 
       blunder: 30,
       movetimeMs: 500,
     });
+  });
+});
+
+describe('продолжение варианта против Stockfish', () => {
+  // Мат чёрными (белые получили мат на h4) и пат.
+  const BLACK_MATE = 'rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3';
+  const STALEMATE = '7k/5Q2/6K1/8/8/8/8/8 b - - 0 1';
+
+  it('определяет ход и итог партии для пользователя', () => {
+    expect(continuationTurn(START)).toBe('white');
+    expect(continuationTurn(fenAfter('e4'))).toBe('black');
+    expect(continuationResult(START, 'white')).toEqual({ finished: false, text: null, userWon: null });
+    expect(continuationResult(BLACK_MATE, 'black')).toEqual({
+      finished: true,
+      userWon: true,
+      text: 'Мат! Позиция выиграна.',
+    });
+    expect(continuationResult(BLACK_MATE, 'white')).toEqual({
+      finished: true,
+      userWon: false,
+      text: 'Мат — Stockfish выиграл.',
+    });
+    expect(continuationResult(STALEMATE, 'white')).toEqual({
+      finished: true,
+      userWon: false,
+      text: 'Ничья: пат.',
+    });
+  });
+
+  it('стартует с позиции после хода и добавляет ходы с пересчётом итога', () => {
+    const m = mistake();
+    const solved = applyGameMove(startGameAttempt(m), m, { from: 'e2', to: 'e4' }, fenAfter('e4'), 'e4');
+    const continuation = startContinuationState(m, solved);
+    expect(continuation.active).toBe(true);
+    expect(continuation.side).toBe('white');
+    expect(continuation.steps).toHaveLength(1);
+    expect(continuation.steps[0]).toMatchObject({
+      fen: fenAfter('e4'),
+      lastMove: ['e2', 'e4'],
+      san: null,
+    });
+    expect(continuation.finished).toBe(false);
+    expect(continuation.thinking).toBe(false);
+
+    const afterReply = appendContinuationStep(continuation, {
+      fen: fenAfter('e4', 'e5'),
+      lastMove: ['e7', 'e5'],
+      san: 'e5',
+    });
+    expect(afterReply.steps).toHaveLength(2);
+    expect(afterReply.steps[1].san).toBe('e5');
+    expect(afterReply.finished).toBe(false);
+
+    const afterMate = appendContinuationStep(afterReply, {
+      fen: BLACK_MATE,
+      lastMove: ['d8', 'h4'],
+      san: 'Qh4#',
+    });
+    expect(afterMate.finished).toBe(true);
+    expect(afterMate.userWon).toBe(false);
+    expect(afterMate.resultText).toBe('Мат — Stockfish выиграл.');
+
+    // Если после хода партия сразу завершена, продолжение уже закончено.
+    const done = startContinuationState(m, {
+      ...solved,
+      fen: STALEMATE,
+      lastMove: ['f7', 'f7'],
+    });
+    expect(done.finished).toBe(true);
+    expect(done.resultText).toBe('Ничья: пат.');
   });
 });

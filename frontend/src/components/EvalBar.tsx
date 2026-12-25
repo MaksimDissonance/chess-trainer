@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { clampWin, formatEvalDescription } from '../puzzle/eval';
+import { clampWin, formatEvalDescription, formatEvalScore } from '../puzzle/eval';
 import { useBoardEval } from '../puzzle/useBoardEval';
 
 interface EvalBarProps {
@@ -20,6 +20,12 @@ export function EvalBar({ fen, orientation }: EvalBarProps) {
     ready && value ? formatEvalDescription(value) : 'Оценка позиции загружается или недоступна';
   const flexDirection: CSSProperties['flexDirection'] =
     orientation === 'white' ? 'column-reverse' : 'column';
+  const scoreText =
+    (ready || showPrevious) && value
+      ? formatEvalScore(value)
+      : status === 'loading'
+        ? '…'
+        : '—';
 
   return (
     <div
@@ -30,10 +36,14 @@ export function EvalBar({ fen, orientation }: EvalBarProps) {
       data-eval={status}
       data-white-win={ready ? win.toFixed(1) : undefined}
       data-orientation={orientation}
-      style={{ flexDirection }}
     >
-      <div className="eval-bar__fill eval-bar__fill--white" style={{ height: `${win}%` }} />
-      <div className="eval-bar__fill eval-bar__fill--black" style={{ height: `${100 - win}%` }} />
+      <span className="eval-bar__score" aria-hidden="true">
+        {scoreText}
+      </span>
+      <div className="eval-bar__track" style={{ flexDirection }}>
+        <div className="eval-bar__fill eval-bar__fill--white" style={{ height: `${win}%` }} />
+        <div className="eval-bar__fill eval-bar__fill--black" style={{ height: `${100 - win}%` }} />
+      </div>
     </div>
   );
 }
