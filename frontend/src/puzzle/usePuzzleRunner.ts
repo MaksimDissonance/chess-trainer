@@ -10,6 +10,7 @@ import {
   type RevealFrame,
   type SessionState,
 } from './session';
+import { useEngineContinuation, type EngineContinuation } from './useEngineContinuation';
 import type { Stats } from './status';
 import { EMPTY_STATS, loadStats, saveStats } from './statsStorage';
 
@@ -51,6 +52,9 @@ export interface PuzzleRunner {
   restart: () => void;
   /** Обнулить статистику раздела (решено, ошибок, серия) и очистить историю показанных задач. */
   resetStats: () => void;
+  /** Продолжение варианта против Stockfish после решения/показа ответа. */
+  continuation: EngineContinuation;
+  startContinuation: () => void;
 }
 
 function delay(ms: number): Promise<void> {
@@ -74,6 +78,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   const [loadError, setLoadError] = useState<string | null>(null);
   // Статистика переживает перезагрузку страницы; сбрасывается в настройках.
   const [stats, setStats] = useState<Stats>(() => loadStats(storageKey));
+  const continuation = useEngineContinuation();
 
   useEffect(() => {
     saveStats(storageKey, stats);
@@ -109,6 +114,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       fetcherRef.current = fetcher;
       const runId = ++runIdRef.current;
       clearTimer();
+      continuation.stop();
       setRevealFrame(null);
       setRevealing(false);
       setReviewPinned(null);
@@ -139,7 +145,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
         setLoading(false);
       }
     },
-    [clearTimer],
+    [clearTimer, continuation],
   );
 
   const reload = useCallback(async () => {
@@ -157,6 +163,10 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
 
   const handleMove = useCallback(
     (from: string, to: string, promotion?: PromoPiece) => {
+      if (continuation.active) {
+        continuation.applyMove(from, to, promotion);
+        return;
+      }
       const current = sessionRef.current;
       if (!current || current.phase !== 'player' || loadingRef.current) return;
 
@@ -190,10 +200,11 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
         streak: result.state.mistakes === 0 && !hadMistakeRef.current ? prev.streak + 1 : 0,
       }));
     },
-    [clearTimer],
+    [clearTimer, continuation],
   );
 
   const handleReveal = useCallback(() => {
+    if (continuation.active) return;
     const current = sessionRef.current;
     if (!current || loadingRef.current || loading || revealing) return;
     if (current.phase !== 'player' && current.phase !== 'wrong') return;
@@ -222,18 +233,23 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       setRevealFrame(null);
       setRevealing(false);
     })();
-  }, [clearTimer, loading, revealing]);
+  }, [clearTimer, loading, revealing, continuation]);
 
   // Навигация по истории текущей попытки (включая просмотр решения и решённую задачу).
   const handleReviewSelect = useCallback((moveIndex: number) => {
+    if (continuation.active) return;
     const current = sessionRef.current;
     if (!current || (current.phase !== 'solved' && current.phase !== 'revealed')) return;
     const total = historyLength(current);
     const next = Math.max(0, Math.min(total, moveIndex + 1));
     setReviewPinned(next >= total ? null : next);
-  }, []);
+  }, [continuation]);
 
   const handleReviewPrev = useCallback(() => {
+    if (continuation.active) {
+      continuation.handleReviewPrev();
+      return;
+    }
     const current = sessionRef.current;
     if (!current) return;
     const total = historyLength(current);
@@ -243,9 +259,13 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       const next = Math.max(0, from - 1);
       return next >= total ? null : next;
     });
-  }, []);
+  }, [continuation]);
 
   const handleReviewNext = useCallback(() => {
+    if (continuation.active) {
+      continuation.handleReviewNext();
+      return;
+    }
     const current = sessionRef.current;
     if (!current) return;
     const total = historyLength(current);
@@ -255,13 +275,22 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       const next = Math.min(total, Math.min(Math.max(0, prev), total) + 1);
       return next >= total ? null : next;
     });
-  }, []);
+  }, [continuation]);
+
+  const startContinuation = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current) return;
+    if (current.phase !== 'solved' && current.phase !== 'revealed') return;
+    setReviewPinned(null);
+    continuation.start(current.fen, current.playerColor, current.lastMove);
+  }, [continuation]);
 
   const restart = useCallback(() => {
     const current = sessionRef.current;
     if (!current || loadingRef.current) return;
     clearTimer();
     // Отменяем возможный незавершённый показ решения и возвращаем задачу в начало.
+    continuation.stop();
     runIdRef.current += 1;
     setRevealing(false);
     setRevealFrame(null);
@@ -269,7 +298,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     const next = startSession(current.puzzle);
     sessionRef.current = next;
     setSession(next);
-  }, [clearTimer]);
+  }, [clearTimer, continuation]);
 
   const resetStats = useCallback(() => {
     // Таймеры перехода (ответ соперника/откат ошибки) не трогаем — сбрасываем только счётчики.
@@ -278,9 +307,12 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   }, []);
 
   const reviewTotal = session ? historyLength(session) : 0;
-  const reviewStep =
+  const puzzleReviewStep =
     reviewPinned === null ? reviewTotal : Math.min(Math.max(0, reviewPinned), reviewTotal);
-  const viewingHistory = reviewPinned !== null && reviewStep < reviewTotal;
+  const reviewStep = continuation.active ? continuation.reviewStep : puzzleReviewStep;
+  const viewingHistory = continuation.active
+    ? continuation.viewingHistory
+    : reviewPinned !== null && puzzleReviewStep < reviewTotal;
 
   return {
     session,
@@ -300,5 +332,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     handleReviewNext,
     restart,
     resetStats,
+    continuation,
+    startContinuation,
   };
 }

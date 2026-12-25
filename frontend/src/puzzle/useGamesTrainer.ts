@@ -4,11 +4,9 @@ import {
   analyzeGame as analyzeGameApi,
   deleteGame as deleteGameApi,
   describeError,
-  fetchEngineMove,
   fetchGameMistakes,
   fetchGames,
   importGames,
-  type EngineMove,
   type EngineStatus,
   type GameAnalysisSettings,
   type GameMistake,
@@ -17,20 +15,14 @@ import {
   type PlayerColor,
 } from '../api';
 import {
-  appendContinuationStep,
   applyGameMove,
   buildPvPreview,
-  continuationResult,
-  continuationTurn,
   DEFAULT_GAME_SETTINGS,
   gameHistoryLength,
   gameHistoryPosition,
   GAME_LIMITS,
-  gradeContinuationMove,
-  moveUci,
   restartGameAttempt,
   revealGameAttempt,
-  startContinuationState,
   startGameAttempt,
   type ContinuationState,
   type GameAttemptPhase,
@@ -38,7 +30,7 @@ import {
   type GamePvPreview,
   type UiGameMove,
 } from './games';
-import type { SanLineStep } from './theory';
+import { useEngineContinuation } from './useEngineContinuation';
 import type { PromoPiece } from './session';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -195,8 +187,7 @@ export function useGamesTrainer(): GamesTrainer {
   const [hintOpen, setHintOpen] = useState(false);
   const [preview, setPreview] = useState<GamePvPreview | null>(null);
   const [reviewPinned, setReviewPinned] = useState<number | null>(null);
-  const [continuation, setContinuation] = useState<ContinuationState | null>(null);
-  const continuationRunRef = useRef(0);
+  const cont = useEngineContinuation();
 
   const gamesRef = useRef(games);
 
@@ -312,8 +303,7 @@ export function useGamesTrainer(): GamesTrainer {
     const key = mistakes.map((item) => item.id).join(',');
     if (key === prevMistakesKeyRef.current) return;
     prevMistakesKeyRef.current = key;
-    continuationRunRef.current += 1;
-    setContinuation(null);
+    cont.stop();
     setTaskIndex(0);
     setCompleted(false);
     setReviewPinned(null);
@@ -329,8 +319,7 @@ export function useGamesTrainer(): GamesTrainer {
     const task = activeTaskId !== null ? (mistakes.find((m) => m.id === activeTaskId) ?? null) : null;
     // mistakes намеренно не в зависимостях: перезапуск только при смене задачи.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    continuationRunRef.current += 1;
-    setContinuation(null);
+    cont.stop();
     setAttempt(task ? startGameAttempt(task) : null);
     setHintOpen(false);
     setReviewPinned(null);
@@ -338,42 +327,35 @@ export function useGamesTrainer(): GamesTrainer {
   }, [activeTaskId]);
 
   const handleReviewPrev = useCallback(() => {
-    const total =
-      continuation && continuation.active
-        ? Math.max(0, continuation.steps.length - 1)
-        : attempt
-          ? attempt.phase === 'player'
-            ? 0
-            : 1
-          : 0;
+    if (cont.active) {
+      cont.handleReviewPrev();
+      return;
+    }
+    const total = attempt ? (attempt.phase === 'player' ? 0 : 1) : 0;
     if (total <= 0) return;
     setReviewPinned((prev) => {
       const from = prev === null ? total : Math.min(Math.max(0, prev), total);
       const next = Math.max(0, from - 1);
       return next >= total ? null : next;
     });
-  }, [attempt, continuation]);
+  }, [attempt, cont]);
 
   const handleReviewNext = useCallback(() => {
-    const total =
-      continuation && continuation.active
-        ? Math.max(0, continuation.steps.length - 1)
-        : attempt
-          ? attempt.phase === 'player'
-            ? 0
-            : 1
-          : 0;
+    if (cont.active) {
+      cont.handleReviewNext();
+      return;
+    }
+    const total = attempt ? (attempt.phase === 'player' ? 0 : 1) : 0;
     if (total <= 0) return;
     setReviewPinned((prev) => {
       if (prev === null) return null;
       const next = Math.min(total, Math.min(Math.max(0, prev), total) + 1);
       return next >= total ? null : next;
     });
-  }, [attempt, continuation]);
+  }, [attempt, cont]);
 
   function clearTransient(): void {
-    continuationRunRef.current += 1;
-    setContinuation(null);
+    cont.stop();
     setPreview(null);
     setReviewPinned(null);
   }
@@ -445,161 +427,33 @@ export function useGamesTrainer(): GamesTrainer {
     setTab('training');
   }
 
-  async function requestBestForUser(fen: string, runId: number): Promise<void> {
-    if (runId !== continuationRunRef.current) return;
-    setContinuation((prev) =>
-      prev && prev.active ? { ...prev, bestLoading: true, bestError: null, best: null } : prev,
-    );
-    try {
-      const reply: EngineMove = await fetchEngineMove(fen, 300);
-      if (runId !== continuationRunRef.current) return;
-      setContinuation((prev) => {
-        if (!prev || !prev.active) return prev;
-        const live = prev.steps[prev.steps.length - 1];
-        if (!live || live.fen !== fen) return prev;
-        return { ...prev, best: reply, bestLoading: false, bestError: null };
-      });
-    } catch (err) {
-      if (runId !== continuationRunRef.current) return;
-      setContinuation((prev) =>
-        prev
-          ? {
-              ...prev,
-              bestLoading: false,
-              bestError: describeError(err, 'Не удалось получить лучший ход'),
-            }
-          : prev,
-      );
-    }
-  }
-
-  async function engineReply(engineFen: string, side: PlayerColor, runId: number): Promise<void> {
-    try {
-      const reply: EngineMove = await fetchEngineMove(engineFen, 300);
-      if (runId !== continuationRunRef.current) return;
-      const step: SanLineStep = {
-        fen: reply.fenAfter,
-        lastMove: [reply.bestUci.slice(0, 2), reply.bestUci.slice(2, 4)],
-        san: reply.bestSan,
-      };
-      const result = continuationResult(reply.fenAfter, side);
-      setContinuation((prev) => {
-        if (!prev || !prev.active) return prev;
-        const next = appendContinuationStep(prev, step);
-        return { ...next, thinking: false, error: null };
-      });
-      if (!result.finished && continuationTurn(reply.fenAfter) === side) {
-        void requestBestForUser(reply.fenAfter, runId);
-      }
-    } catch (err) {
-      if (runId !== continuationRunRef.current) return;
-      setContinuation((prev) =>
-        prev
-          ? {
-              ...prev,
-              thinking: false,
-              error: describeError(err, 'Stockfish не ответил'),
-            }
-          : prev,
-      );
-    }
-  }
-
   function startContinuation(): void {
     if (!activeTask || !attempt) return;
     if (attempt.phase !== 'solved' && attempt.phase !== 'revealed') return;
-    const state = startContinuationState(activeTask, attempt);
-    const runId = ++continuationRunRef.current;
     setPreview(null);
     setReviewPinned(null);
     setHintOpen(false);
-    setContinuation(state);
-    if (state.finished) return;
-    const live = state.steps[state.steps.length - 1];
-    if (!live) return;
-    if (continuationTurn(live.fen) !== state.side) {
-      setContinuation((prev) => (prev ? { ...prev, thinking: true } : prev));
-      void engineReply(live.fen, state.side, runId);
-    } else {
-      void requestBestForUser(live.fen, runId);
-    }
+    cont.start(attempt.fen, activeTask.color, attempt.lastMove);
   }
 
   function exitContinuation(): void {
-    continuationRunRef.current += 1;
-    setContinuation(null);
+    cont.stop();
     setReviewPinned(null);
     setPreview(null);
   }
 
   function previewContinuationMove(moveIndex: number): void {
-    if (!continuation || !continuation.active) return;
-    const last = continuation.steps.length - 1;
-    if (last <= 0) return;
-    const target = Math.max(1, Math.min(last, moveIndex + 1));
-    setPreview(null);
-    setReviewPinned(target >= last ? null : target);
+    cont.previewMove(moveIndex);
   }
 
   function playBestContinuationMove(): void {
-    if (!continuation || !continuation.active || !continuation.best) return;
-    if (continuation.bestLoading || continuation.thinking || continuation.finished) return;
-    if (continuation.error !== null || reviewPinned !== null || preview !== null) return;
-    const live = continuation.steps[continuation.steps.length - 1];
-    if (!live || continuationTurn(live.fen) !== continuation.side) return;
-    const uci = continuation.best.bestUci;
-    if (uci.length < 4) return;
-    handleBoardMove(
-      uci.slice(0, 2),
-      uci.slice(2, 4),
-      uci.length > 4 ? (uci[4] as PromoPiece) : undefined,
-    );
+    cont.playBestMove();
   }
 
   function handleBoardMove(from: string, to: string, promotion?: PromoPiece): void {
     if (tab !== 'training' || !activeTask) return;
-    if (continuation && continuation.active) {
-      if (
-        continuation.thinking ||
-        continuation.finished ||
-        continuation.error !== null ||
-        reviewPinned !== null ||
-        preview !== null
-      ) {
-        return;
-      }
-      const live = continuation.steps[continuation.steps.length - 1];
-      if (!live || continuationTurn(live.fen) !== continuation.side) return;
-      const chess = new Chess(live.fen);
-      let played;
-      try {
-        played = chess.move({ from, to, ...(promotion ? { promotion } : {}) });
-      } catch {
-        return;
-      }
-      const fenAfter = chess.fen();
-      const runId = continuationRunRef.current;
-      const result = continuationResult(fenAfter, continuation.side);
-      const step: SanLineStep = { fen: fenAfter, lastMove: [played.from, played.to], san: played.san };
-      const uci = moveUci({ from, to, ...(promotion ? { promotion } : {}) });
-      const stepIndex = continuation.steps.length;
-      setContinuation((prev) => {
-        if (!prev || !prev.active) return prev;
-        const withStep = appendContinuationStep(prev, step);
-        const withGrade = gradeContinuationMove(
-          withStep,
-          stepIndex,
-          played.san,
-          uci,
-          result.finished && result.userWon === true,
-        );
-        return { ...withGrade, error: null, best: null, bestLoading: false, bestError: null };
-      });
-      setReviewPinned(null);
-      if (!result.finished) {
-        setContinuation((prev) => (prev ? { ...prev, thinking: true } : prev));
-        void engineReply(fenAfter, continuation.side, runId);
-      }
+    if (cont.active) {
+      cont.applyMove(from, to, promotion);
       return;
     }
     if (!attempt || attempt.phase !== 'player') return;
@@ -633,8 +487,7 @@ export function useGamesTrainer(): GamesTrainer {
 
   function skipOrNext(): void {
     if (completed || mistakes.length === 0) return;
-    continuationRunRef.current += 1;
-    setContinuation(null);
+    cont.stop();
     setPreview(null);
     setReviewPinned(null);
     if (taskIndex + 1 >= mistakes.length) {
@@ -647,8 +500,7 @@ export function useGamesTrainer(): GamesTrainer {
 
   function startOver(): void {
     if (mistakes.length === 0) return;
-    continuationRunRef.current += 1;
-    setContinuation(null);
+    cont.stop();
     setCompleted(false);
     setTaskIndex(0);
     setReviewPinned(null);
@@ -661,7 +513,7 @@ export function useGamesTrainer(): GamesTrainer {
   }
 
   function previewPvMove(moveIndex: number): void {
-    if (!activeTask || (continuation && continuation.active)) return;
+    if (!activeTask || cont.active) return;
     const next = buildPvPreview(activeTask, moveIndex);
     if (!next) return;
     setReviewPinned(null);
@@ -697,14 +549,17 @@ export function useGamesTrainer(): GamesTrainer {
     writeSetting(STORAGE_TAB, 'games');
   }
 
-  const continuationIsActive = continuation !== null && continuation.active;
+  const continuationIsActive = cont.active;
   const attemptHistoryTotal = activeTask && attempt ? gameHistoryLength(attempt) : 0;
-  const historyTotal = continuationIsActive
-    ? Math.max(0, continuation.steps.length - 1)
-    : attemptHistoryTotal;
-  const reviewStep =
-    reviewPinned === null ? historyTotal : Math.min(Math.max(0, reviewPinned), historyTotal);
-  const viewingHistory = reviewPinned !== null && reviewStep < historyTotal;
+  const attemptReviewStep =
+    reviewPinned === null
+      ? attemptHistoryTotal
+      : Math.min(Math.max(0, reviewPinned), attemptHistoryTotal);
+  const historyTotal = continuationIsActive ? cont.historyTotal : attemptHistoryTotal;
+  const reviewStep = continuationIsActive ? cont.reviewStep : attemptReviewStep;
+  const viewingHistory = continuationIsActive
+    ? cont.viewingHistory
+    : reviewPinned !== null && attemptReviewStep < attemptHistoryTotal;
   const previewStep = preview
     ? Math.min(Math.max(0, preview.step), preview.steps.length - 1)
     : 0;
@@ -714,15 +569,11 @@ export function useGamesTrainer(): GamesTrainer {
     !continuationIsActive && viewingHistory && activeTask && attempt
       ? gameHistoryPosition(activeTask, attempt, reviewStep)
       : null;
-  const continuationView =
-    continuationIsActive && continuation
-      ? continuation.steps[Math.min(reviewStep, continuation.steps.length - 1)] ?? null
-      : null;
 
   const boardFen = previewStepView
     ? previewStepView.fen
-    : continuationView
-      ? continuationView.fen
+    : continuationIsActive && cont.boardFen
+      ? cont.boardFen
       : historyView
         ? historyView.fen
         : activeTask && attempt
@@ -730,8 +581,8 @@ export function useGamesTrainer(): GamesTrainer {
           : START_FEN;
   const boardLastMove = previewStepView
     ? previewStepView.lastMove
-    : continuationView
-      ? continuationView.lastMove
+    : continuationIsActive
+      ? cont.boardLastMove
       : historyView
         ? historyView.lastMove
         : activeTask && attempt
@@ -739,7 +590,7 @@ export function useGamesTrainer(): GamesTrainer {
           : null;
   const boardWrongSquares = previewStepView
     ? null
-    : continuationView
+    : continuationIsActive
       ? null
       : historyView
         ? historyView.wrongSquares
@@ -748,17 +599,8 @@ export function useGamesTrainer(): GamesTrainer {
           : null;
   let movableColor: PlayerColor | undefined;
   if (activeTask && attempt && !previewStepView && !viewingHistory) {
-    if (continuationIsActive && continuation) {
-      const liveStep = continuation.steps[continuation.steps.length - 1];
-      if (
-        !continuation.thinking &&
-        !continuation.finished &&
-        continuation.error === null &&
-        liveStep &&
-        continuationTurn(liveStep.fen) === continuation.side
-      ) {
-        movableColor = continuation.side;
-      }
+    if (continuationIsActive) {
+      movableColor = cont.movableColor;
     } else if (attempt.phase === 'player') {
       movableColor = activeTask.color;
     }
@@ -805,7 +647,7 @@ export function useGamesTrainer(): GamesTrainer {
     reveal,
     skipOrNext,
     startOver,
-    continuation,
+    continuation: cont.state,
     continuationActive: continuationIsActive,
     startContinuation,
     exitContinuation,

@@ -2,6 +2,7 @@ import type { TheoryInfo } from '../api';
 import { formatShare, sanSequence } from '../puzzle/theory';
 import type { TheoryMode } from '../puzzle/theoryPrefs';
 import type { TheoryTrainer } from '../puzzle/useTheoryTrainer';
+import { EngineContinuationView } from './EngineContinuationView';
 import { ReviewNav, SolutionLine } from './SolutionLine';
 
 interface TheoryPanelProps {
@@ -273,6 +274,19 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
   const showNav = Boolean(preview) || showReviewNav;
   const navCanPrev = preview ? previewStep > 0 : reviewCurrent > 0;
   const navCanNext = preview ? previewStep < previewTotal : reviewCurrent < historyTotal;
+  const continuation = trainer.continuation;
+  const theoryMeta = (
+    <>
+      <span className="badge badge--accent">{opening.title}</span>
+      <span className="badge">{modeBadge}</span>
+      {run.mode === 'lines' && line && lineIndex >= 0 && (
+        <span className="badge">
+          Линия {lineIndex + 1} из {opening.lines.length}
+        </span>
+      )}
+      <span className="badge">{sideLabel}</span>
+    </>
+  );
 
   return (
     <section className="panel panel--theory" aria-label="Теория дебютов">
@@ -288,35 +302,44 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
         </div>
       )}
 
-      {preview && (
-        <div className="theory-preview-bar" role="status">
-          <span>
-            На доске: {preview.title}
-            {previewSan
-              ? `, ход ${previewStep} из ${previewTotal} (${previewSan})`
-              : ', позиция до первого хода'}
-          </span>
-          <button type="button" className="link-btn" onClick={trainer.closePreview}>
-            Вернуться к теории
-          </button>
-        </div>
-      )}
-
-      <div
-        className={`status-card status-card--${status.tone}${run.phase === 'loading' || run.phase === 'opponent-turn' ? ' status-card--dim' : ''}`}
-        aria-live="polite"
-      >
-        <div className="puzzle-meta">
-          <span className="badge badge--accent">{opening.title}</span>
-          <span className="badge">{modeBadge}</span>
-          {run.mode === 'lines' && line && lineIndex >= 0 && (
-            <span className="badge">
-              Линия {lineIndex + 1} из {opening.lines.length}
-            </span>
+      {continuation.active && continuation.state ? (
+        <EngineContinuationView
+          state={continuation.state}
+          reviewStep={continuation.reviewStep}
+          historyTotal={continuation.historyTotal}
+          viewingHistory={continuation.viewingHistory}
+          onPreviewMove={continuation.previewMove}
+          onPrev={continuation.handleReviewPrev}
+          onNext={continuation.handleReviewNext}
+          onPlayBest={continuation.playBestMove}
+          onExit={continuation.stop}
+          exitLabel="Вернуться к разбору"
+          nextLabel={run.mode === 'lines' ? 'Следующая линия' : 'Пройти заново'}
+          onNextTask={run.mode === 'lines' ? trainer.nextLine : trainer.restart}
+          meta={theoryMeta}
+        />
+      ) : (
+        <>
+          {preview && (
+            <div className="theory-preview-bar" role="status">
+              <span>
+                На доске: {preview.title}
+                {previewSan
+                  ? `, ход ${previewStep} из ${previewTotal} (${previewSan})`
+                  : ', позиция до первого хода'}
+              </span>
+              <button type="button" className="link-btn" onClick={trainer.closePreview}>
+                Вернуться к теории
+              </button>
+            </div>
           )}
-          <span className="badge">{sideLabel}</span>
-        </div>
-        <div className="status-text">{status.title}</div>
+
+          <div
+            className={`status-card status-card--${status.tone}${run.phase === 'loading' || run.phase === 'opponent-turn' ? ' status-card--dim' : ''}`}
+            aria-live="polite"
+          >
+            <div className="puzzle-meta">{theoryMeta}</div>
+            <div className="status-text">{status.title}</div>
         {run.mode === 'lines' && run.lineTitle && !isDone && !preview && !trainer.viewingHistory && (
           <div className="theory-line-title">{run.lineTitle}</div>
         )}
@@ -371,6 +394,13 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
                 Пройти линию заново
               </button>
             )}
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={trainer.startContinuation}
+            >
+              Продолжить вариант
+            </button>
           </>
         ) : run.phase === 'wrong' ? (
           <button
@@ -414,6 +444,8 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
           />
         )}
       </div>
+        </>
+      )}
 
       <div className="stats" aria-label="Статистика тренажёра теории">
         <div className="stat">

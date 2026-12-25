@@ -10,6 +10,7 @@ import {
   type GameAttemptState,
 } from '../puzzle/games';
 import type { GamesTrainer } from '../puzzle/useGamesTrainer';
+import { EngineContinuationView } from './EngineContinuationView';
 import { ReviewNav, SolutionLine } from './SolutionLine';
 
 interface GamesPanelProps {
@@ -540,129 +541,32 @@ function TrainingView({ trainer }: GamesPanelProps) {
 
   const continuation = trainer.continuation;
   if (trainer.continuationActive && continuation) {
-    const contMoves = continuation.steps.slice(1).map((step) => step.san ?? '');
-    const contViewing = trainer.viewingHistory;
-    let contTone = 'player';
-    let contText = 'Продолжение варианта — ваш ход.';
-    if (contViewing) {
-      contTone = 'idle';
-      contText = `Просмотр: ход ${trainer.reviewStep} из ${trainer.historyTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`;
-    } else if (continuation.error) {
-      contTone = 'wrong';
-      contText = `Не удалось продолжить вариант: ${continuation.error}`;
-    } else if (continuation.finished && continuation.resultText) {
-      contTone = continuation.userWon ? 'solved' : 'idle';
-      contText = continuation.resultText;
-    } else if (continuation.thinking) {
-      contTone = 'loading';
-      contText = 'Stockfish отвечает…';
-    }
-    const contActivePly = contViewing ? trainer.reviewStep : contMoves.length;
     return (
       <>
         {trainerHead}
-        <div
-          className={`status-card status-card--${contTone}${continuation.thinking ? ' status-card--dim' : ''}`}
-          aria-live="polite"
-        >
-          <div className="puzzle-meta">
-            <span className={`game-badge game-badge--${classificationTone(task.classification)}`}>
-              {classificationLabel(task.classification)}
-            </span>
-            <span className="badge">Ход {sideLabel(task.color)}</span>
-            <span className="badge">Продолжение варианта</span>
-          </div>
-          <div className="status-text">{contText}</div>
-          {sourceBlock}
-          <div className="game-continuation">
-            <div className="field__label">Продолжение варианта</div>
-            {!contViewing &&
-              !continuation.finished &&
-              !continuation.thinking &&
-              !continuation.error && (
-                <div className="game-best-move">
-                  <span>
-                    Лучший ход {continuation.side === 'white' ? 'белых' : 'чёрных'}:
-                  </span>
-                  {continuation.best ? (
-                    <button
-                      type="button"
-                      className="move-link game-best-move__san"
-                      title={`Сыграть лучший ход ${continuation.best.bestSan}`}
-                      onClick={trainer.playBestContinuationMove}
-                    >
-                      {continuation.best.bestSan}
-                    </button>
-                  ) : continuation.bestError ? (
-                    <span className="game-best-move__error">{continuation.bestError}</span>
-                  ) : (
-                    <span className="game-best-move__loading">
-                      {continuation.bestLoading ? 'ищем…' : '…'}
-                    </span>
-                  )}
-                </div>
-              )}
-            {contMoves.length > 0 ? (
-              <SolutionLine
-                moves={contMoves}
-                activePly={contActivePly}
-                onSelect={trainer.previewContinuationMove}
-              />
-            ) : (
-              <p className="game-continuation__empty">
-                {continuation.thinking
-                  ? 'Stockfish думает…'
-                  : 'Сделайте ход — Stockfish ответит лучшим продолжением.'}
-              </p>
-            )}
-            {continuation.grades.length > 0 && (
-              <div className="game-grades" aria-label="Проверка ваших ходов">
-                <div className="field__label">Ваши ходы</div>
-                <ul className="game-grades__list">
-                  {continuation.grades.map((grade) => (
-                    <li
-                      key={`${grade.stepIndex}-${grade.uci}`}
-                      className={`game-grade ${
-                        grade.isBest === true
-                          ? 'game-grade--best'
-                          : grade.isBest === false
-                            ? 'game-grade--worse'
-                            : 'game-grade--unknown'
-                      }`}
-                    >
-                      <span className="game-grade__san">{grade.san}</span>
-                      {grade.isBest === true ? (
-                        <span className="game-grade__note">лучший ход</span>
-                      ) : grade.isBest === false ? (
-                        <span className="game-grade__note">
-                          не лучший{grade.bestSan ? `, лучший — ${grade.bestSan}` : ''}
-                        </span>
-                      ) : (
-                        <span className="game-grade__note">лучший ход не проверен</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="panel__actions">
-          <button type="button" className="btn btn--primary" onClick={trainer.skipOrNext}>
-            Следующая ошибка
-          </button>
-          <button type="button" className="btn btn--secondary" onClick={trainer.exitContinuation}>
-            Вернуться к разбору
-          </button>
-          {trainer.historyTotal > 0 && (
-            <ReviewNav
-              canPrev={trainer.reviewStep > 0}
-              canNext={trainer.reviewStep < trainer.historyTotal}
-              onPrev={trainer.handleReviewPrev}
-              onNext={trainer.handleReviewNext}
-            />
-          )}
-        </div>
+        <EngineContinuationView
+          state={continuation}
+          reviewStep={trainer.reviewStep}
+          historyTotal={trainer.historyTotal}
+          viewingHistory={trainer.viewingHistory}
+          onPreviewMove={trainer.previewContinuationMove}
+          onPrev={trainer.handleReviewPrev}
+          onNext={trainer.handleReviewNext}
+          onPlayBest={trainer.playBestContinuationMove}
+          onExit={trainer.exitContinuation}
+          exitLabel="Вернуться к разбору"
+          nextLabel="Следующая ошибка"
+          onNextTask={trainer.skipOrNext}
+          meta={
+            <>
+              <span className={`game-badge game-badge--${classificationTone(task.classification)}`}>
+                {classificationLabel(task.classification)}
+              </span>
+              <span className="badge">Ход {sideLabel(task.color)}</span>
+            </>
+          }
+          source={sourceBlock}
+        />
       </>
     );
   }

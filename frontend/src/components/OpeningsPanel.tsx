@@ -8,6 +8,8 @@ import {
   type TheoryPreview,
 } from '../puzzle/openingsTheory';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
+import type { EngineContinuation } from '../puzzle/useEngineContinuation';
+import { EngineContinuationView } from './EngineContinuationView';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
 
@@ -23,6 +25,8 @@ interface OpeningsPanelProps {
   stats: Stats;
   reviewStep: number;
   viewingHistory: boolean;
+  continuation: EngineContinuation;
+  onStartContinuation: () => void;
   theoryPreview: TheoryPreview | null;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
@@ -51,6 +55,8 @@ export function OpeningsPanel({
   stats,
   reviewStep,
   viewingHistory,
+  continuation,
+  onStartContinuation,
   theoryPreview,
   onOpening,
   onSituation,
@@ -99,6 +105,17 @@ export function OpeningsPanel({
           title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
         }
       : buildStatus(session, loading, revealing, loadError);
+
+  const metaBadges = session ? (
+    <>
+      <span className="badge badge--accent">
+        {session.puzzle.openingTitle ?? opening?.title ?? ''}
+      </span>
+      <span className="badge">{session.puzzle.situationTitle ?? situation?.title ?? ''}</span>
+      <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
+      <span className="badge">Ход {sideLabel}</span>
+    </>
+  ) : null;
 
   if (!opening || !situation) return null;
 
@@ -273,7 +290,7 @@ export function OpeningsPanel({
         </div>
       )}
 
-      {theoryPreview && (
+      {!continuation.active && theoryPreview && (
         <div className="theory-preview-bar" role="status">
           <span>
             На доске: теория — {theoryPreview.title}
@@ -287,65 +304,81 @@ export function OpeningsPanel({
         </div>
       )}
 
-      <div
-        className={`status-card status-card--${status.tone}${loading || revealing ? ' status-card--dim' : ''}`}
-        aria-live="polite"
-      >
-        {session && (
-          <div className="puzzle-meta">
-            <span className="badge badge--accent">
-              {session.puzzle.openingTitle ?? opening.title}
-            </span>
-            <span className="badge">{session.puzzle.situationTitle ?? situation.title}</span>
-            <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
-            <span className="badge">Ход {sideLabel}</span>
-          </div>
-        )}
-        <div className="status-text">{status.title}</div>
-        {showSolution && !theoryPreview && session && (
-          <SolutionLine
-            moves={session.solutionSan}
-            activePly={reviewCurrent}
-            onSelect={onReviewSelect}
-          />
-        )}
-      </div>
-
-      <div className="panel__actions">
-        {canRestart ? (
-          <button
-            type="button"
-            className="btn btn--restart"
-            aria-label="Перезапустить задачу"
-            title="Перезапустить задачу"
-            onClick={onRestart}
+      {continuation.active && continuation.state ? (
+        <EngineContinuationView
+          state={continuation.state}
+          reviewStep={continuation.reviewStep}
+          historyTotal={continuation.historyTotal}
+          viewingHistory={continuation.viewingHistory}
+          onPreviewMove={continuation.previewMove}
+          onPrev={continuation.handleReviewPrev}
+          onNext={continuation.handleReviewNext}
+          onPlayBest={continuation.playBestMove}
+          onExit={continuation.stop}
+          exitLabel="Вернуться к задаче"
+          nextLabel={primaryLabel}
+          onNextTask={onNew}
+          meta={metaBadges}
+        />
+      ) : (
+        <>
+          <div
+            className={`status-card status-card--${status.tone}${loading || revealing ? ' status-card--dim' : ''}`}
+            aria-live="polite"
           >
-            <span className="btn__icon" aria-hidden="true">
-              ↻
-            </span>
-            <span>Перезапустить задачу</span>
-          </button>
-        ) : (
-          <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
-            {primaryLabel}
-          </button>
-        )}
-        <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
-          Показать решение
-        </button>
-        {(showReviewNav || theoryPreview) && (
-          <ReviewNav
-            canPrev={theoryPreview ? theoryPreview.step > 0 : reviewCurrent > 0}
-            canNext={
-              theoryPreview
-                ? theoryPreview.step < theoryPreview.steps.length - 1
-                : reviewCurrent < reviewTotal
-            }
-            onPrev={theoryPreview ? onTheoryPrev : onReviewPrev}
-            onNext={theoryPreview ? onTheoryNext : onReviewNext}
-          />
-        )}
-      </div>
+            {session && <div className="puzzle-meta">{metaBadges}</div>}
+            <div className="status-text">{status.title}</div>
+            {showSolution && !theoryPreview && session && (
+              <SolutionLine
+                moves={session.solutionSan}
+                activePly={reviewCurrent}
+                onSelect={onReviewSelect}
+              />
+            )}
+          </div>
+
+          <div className="panel__actions">
+            {canRestart ? (
+              <button
+                type="button"
+                className="btn btn--restart"
+                aria-label="Перезапустить задачу"
+                title="Перезапустить задачу"
+                onClick={onRestart}
+              >
+                <span className="btn__icon" aria-hidden="true">
+                  ↻
+                </span>
+                <span>Перезапустить задачу</span>
+              </button>
+            ) : (
+              <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
+                {primaryLabel}
+              </button>
+            )}
+            {session && isFinished && !theoryPreview && (
+              <button type="button" className="btn btn--secondary" onClick={onStartContinuation}>
+                Продолжить вариант
+              </button>
+            )}
+            <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
+              Показать решение
+            </button>
+            {(showReviewNav || theoryPreview) && (
+              <ReviewNav
+                canPrev={theoryPreview ? theoryPreview.step > 0 : reviewCurrent > 0}
+                canNext={
+                  theoryPreview
+                    ? theoryPreview.step < theoryPreview.steps.length - 1
+                    : reviewCurrent < reviewTotal
+                }
+                onPrev={theoryPreview ? onTheoryPrev : onReviewPrev}
+                onNext={theoryPreview ? onTheoryNext : onReviewNext}
+              />
+            )}
+          </div>
+        </>
+      )}
 
       <div className="stats" aria-label="Статистика сессии">
         <div className="stat">

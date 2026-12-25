@@ -272,16 +272,14 @@ export function continuationResult(fen: string, userColor: PlayerColor): Continu
   };
 }
 
-/** Начинает продолжение с позиции после засчитанного/показанного хода. */
-export function startContinuationState(
-  mistake: GameMistake,
-  attempt: GameAttemptState,
+/** Начинает продолжение с произвольной позиции (после засчитанного/показанного хода). */
+export function createContinuationState(
+  fen: string,
+  side: PlayerColor,
+  lastMove: [string, string] | null = null,
 ): ContinuationState {
-  const side = mistake.color;
-  const steps: SanLineStep[] = [
-    { fen: attempt.fen, lastMove: attempt.lastMove, san: null },
-  ];
-  const result = continuationResult(attempt.fen, side);
+  const steps: SanLineStep[] = [{ fen, lastMove, san: null }];
+  const result = continuationResult(fen, side);
   return {
     active: true,
     side,
@@ -296,6 +294,14 @@ export function startContinuationState(
     bestError: null,
     grades: [],
   };
+}
+
+/** Начинает продолжение с позиции после засчитанного/показанного хода в задаче. */
+export function startContinuationState(
+  mistake: GameMistake,
+  attempt: GameAttemptState,
+): ContinuationState {
+  return createContinuationState(attempt.fen, mistake.color, attempt.lastMove);
 }
 
 /** Оценивает ход пользователя в продолжении по лучшему ходу Stockfish. */

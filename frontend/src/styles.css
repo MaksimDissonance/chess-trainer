@@ -201,7 +201,7 @@ button {
   flex: 0 0 auto;
   align-items: stretch;
   gap: 12px;
-  width: calc(var(--board-size) + 36px);
+  width: calc(var(--board-size) + 44px);
   max-width: 100%;
 }
 
@@ -209,28 +209,29 @@ button {
 .eval-bar {
   position: relative;
   display: flex;
-  flex: 0 0 24px;
+  flex: 0 0 32px;
   flex-direction: column;
-  width: 24px;
+  width: 32px;
   min-height: 0;
 }
 
 .eval-bar__score {
   position: absolute;
-  top: 5px;
+  top: 6px;
   left: 50%;
   z-index: 1;
-  color: #f4f2ee;
+  min-width: 28px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(16, 15, 14, 0.82);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  color: #ffffff;
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 10px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   font-weight: 800;
-  line-height: 1;
+  line-height: 1.15;
   text-align: center;
-  text-shadow:
-    0 0 3px rgba(0, 0, 0, 0.95),
-    0 0 1px #000,
-    0 0 1px #000;
   transform: translateX(-50%);
   white-space: nowrap;
 }
@@ -2261,7 +2262,7 @@ button {
   }
 
   .board-column {
-    width: calc(min(92vw, 680px) + 30px);
+    width: calc(min(92vw, 680px) + 36px);
     gap: 10px;
   }
 
@@ -2271,13 +2272,15 @@ button {
   }
 
   .eval-bar {
-    flex-basis: 20px;
-    width: 20px;
+    flex-basis: 26px;
+    width: 26px;
   }
 
   .eval-bar__score {
-    top: 4px;
-    font-size: 9px;
+    top: 5px;
+    min-width: 24px;
+    padding: 1px 3px;
+    font-size: 11px;
   }
 
   .panel {

@@ -417,6 +417,7 @@ export default function App() {
   const isGamesView = mode === 'games';
   const activeRunner = mode === 'tactics' ? tactics : openingRunner;
   const activeSession = activeRunner.session;
+  const runnerCont = activeRunner.continuation;
   const orientation = isTheoryView
     ? theory.ourColor
     : isGamesView
@@ -434,43 +435,53 @@ export default function App() {
     ? theory.fen
     : isGamesView
       ? games.boardFen
-      : previewStep
-        ? previewStep.fen
-        : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
+      : runnerCont.active
+        ? (runnerCont.boardFen ?? START_FEN)
+        : previewStep
+          ? previewStep.fen
+          : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
   const boardLastMove = isTheoryView
     ? theory.lastMove
     : isGamesView
       ? games.boardLastMove
-      : previewStep
-        ? previewStep.lastMove
-        : activeRunner.revealFrame
-          ? activeRunner.revealFrame.lastMove
-          : (reviewView?.lastMove ?? null);
+      : runnerCont.active
+        ? runnerCont.boardLastMove
+        : previewStep
+          ? previewStep.lastMove
+          : activeRunner.revealFrame
+            ? activeRunner.revealFrame.lastMove
+            : (reviewView?.lastMove ?? null);
   const boardWrongSquares = isTheoryView
     ? theory.wrongSquares
     : isGamesView
       ? games.boardWrongSquares
-      : preview
+      : runnerCont.active
         ? null
-        : activeRunner.revealFrame || activeRunner.revealing
+        : preview
           ? null
-          : (reviewView?.wrongSquares ?? null);
+          : activeRunner.revealFrame || activeRunner.revealing
+            ? null
+            : (reviewView?.wrongSquares ?? null);
   const movableColor = isTheoryView
-    ? theory.phase === 'our-turn' && !theory.viewingHistory && !theory.movePreview
-      ? theory.ourColor
-      : undefined
+    ? theory.continuation.active
+      ? theory.continuation.movableColor
+      : theory.phase === 'our-turn' && !theory.viewingHistory && !theory.movePreview
+        ? theory.ourColor
+        : undefined
     : isGamesView
       ? games.movableColor
-      : preview
-        ? undefined
-        : activeSession &&
-            activeSession.phase === 'player' &&
-            !activeRunner.revealFrame &&
-            !activeRunner.loading &&
-            !activeRunner.revealing &&
-            !activeRunner.viewingHistory
-          ? activeSession.playerColor
-          : undefined;
+      : runnerCont.active
+        ? runnerCont.movableColor
+        : preview
+          ? undefined
+          : activeSession &&
+              activeSession.phase === 'player' &&
+              !activeRunner.revealFrame &&
+              !activeRunner.loading &&
+              !activeRunner.revealing &&
+              !activeRunner.viewingHistory
+            ? activeSession.playerColor
+            : undefined;
   const handleBoardMove = isTheoryView
     ? handleTheoryMove
     : isGamesView
@@ -499,6 +510,12 @@ export default function App() {
         return;
       }
       if (isTheoryView) {
+        if (theory.continuation.active) {
+          event.preventDefault();
+          if (isLeft) theory.continuation.handleReviewPrev();
+          else theory.continuation.handleReviewNext();
+          return;
+        }
         if (theory.movePreview) {
           event.preventDefault();
           if (isLeft) theory.handlePreviewPrev();
@@ -523,6 +540,12 @@ export default function App() {
           if (isLeft) games.handleReviewPrev();
           else games.handleReviewNext();
         }
+        return;
+      }
+      if (activeRunner.continuation.active) {
+        event.preventDefault();
+        if (isLeft) activeRunner.continuation.handleReviewPrev();
+        else activeRunner.continuation.handleReviewNext();
         return;
       }
       if (activeRunner.loading || activeRunner.revealing) return;
@@ -673,6 +696,8 @@ export default function App() {
                       onRetry={handleTacticsRetry}
                       reviewStep={tactics.reviewStep}
                       viewingHistory={tactics.viewingHistory}
+                      continuation={tactics.continuation}
+                      onStartContinuation={tactics.startContinuation}
                       onReviewSelect={tactics.handleReviewSelect}
                       onReviewPrev={tactics.handleReviewPrev}
                       onReviewNext={tactics.handleReviewNext}
@@ -702,6 +727,8 @@ export default function App() {
                     onRetry={handleOpeningsRetry}
                     reviewStep={openingRunner.reviewStep}
                     viewingHistory={openingRunner.viewingHistory}
+                    continuation={openingRunner.continuation}
+                    onStartContinuation={openingRunner.startContinuation}
                     theoryPreview={theoryPreview}
                     onReviewSelect={openingRunner.handleReviewSelect}
                     onReviewPrev={openingRunner.handleReviewPrev}

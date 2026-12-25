@@ -2,6 +2,8 @@ import type { Meta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
 import { historyLength, type SessionState } from '../puzzle/session';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
+import type { EngineContinuation } from '../puzzle/useEngineContinuation';
+import { EngineContinuationView } from './EngineContinuationView';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
 
@@ -16,6 +18,8 @@ interface PuzzlePanelProps {
   stats: Stats;
   reviewStep: number;
   viewingHistory: boolean;
+  continuation: EngineContinuation;
+  onStartContinuation: () => void;
   onRange: (range: RatingRange) => void;
   onMotif: (id: string) => void;
   onNew: () => void;
@@ -38,6 +42,8 @@ export function PuzzlePanel({
   stats,
   reviewStep,
   viewingHistory,
+  continuation,
+  onStartContinuation,
   onRange,
   onMotif,
   onNew,
@@ -69,6 +75,13 @@ export function PuzzlePanel({
           title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
         }
       : buildStatus(session, loading, revealing, loadError);
+  const metaBadges = session ? (
+    <>
+      <span className="badge badge--accent">{session.puzzle.motifTitle}</span>
+      <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
+      <span className="badge">Ход {sideLabel}</span>
+    </>
+  ) : null;
 
   return (
     <section className="panel" aria-label="Задачи">
@@ -115,58 +128,77 @@ export function PuzzlePanel({
         </div>
       )}
 
-      <div
-        className={`status-card status-card--${status.tone}${loading || revealing ? ' status-card--dim' : ''}`}
-        aria-live="polite"
-      >
-        {session && (
-          <div className="puzzle-meta">
-            <span className="badge badge--accent">{session.puzzle.motifTitle}</span>
-            <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
-            <span className="badge">Ход {sideLabel}</span>
-          </div>
-        )}
-        <div className="status-text">{status.title}</div>
-        {showSolution && session && (
-          <SolutionLine
-            moves={session.solutionSan}
-            activePly={reviewCurrent}
-            onSelect={onReviewSelect}
-          />
-        )}
-      </div>
-
-      <div className="panel__actions">
-        {canRestart ? (
-          <button
-            type="button"
-            className="btn btn--restart"
-            aria-label="Перезапустить задачу"
-            title="Перезапустить задачу"
-            onClick={onRestart}
+      {continuation.active && continuation.state ? (
+        <EngineContinuationView
+          state={continuation.state}
+          reviewStep={continuation.reviewStep}
+          historyTotal={continuation.historyTotal}
+          viewingHistory={continuation.viewingHistory}
+          onPreviewMove={continuation.previewMove}
+          onPrev={continuation.handleReviewPrev}
+          onNext={continuation.handleReviewNext}
+          onPlayBest={continuation.playBestMove}
+          onExit={continuation.stop}
+          exitLabel="Вернуться к задаче"
+          nextLabel={primaryLabel}
+          onNextTask={onNew}
+          meta={metaBadges}
+        />
+      ) : (
+        <>
+          <div
+            className={`status-card status-card--${status.tone}${loading || revealing ? ' status-card--dim' : ''}`}
+            aria-live="polite"
           >
-            <span className="btn__icon" aria-hidden="true">
-              ↻
-            </span>
-            <span>Перезапустить задачу</span>
-          </button>
-        ) : (
-          <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
-            {primaryLabel}
-          </button>
-        )}
-        <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
-          Показать решение
-        </button>
-        {showReviewNav && (
-          <ReviewNav
-            canPrev={reviewCurrent > 0}
-            canNext={reviewCurrent < reviewTotal}
-            onPrev={onReviewPrev}
-            onNext={onReviewNext}
-          />
-        )}
-      </div>
+            {session && <div className="puzzle-meta">{metaBadges}</div>}
+            <div className="status-text">{status.title}</div>
+            {showSolution && session && (
+              <SolutionLine
+                moves={session.solutionSan}
+                activePly={reviewCurrent}
+                onSelect={onReviewSelect}
+              />
+            )}
+          </div>
+
+          <div className="panel__actions">
+            {canRestart ? (
+              <button
+                type="button"
+                className="btn btn--restart"
+                aria-label="Перезапустить задачу"
+                title="Перезапустить задачу"
+                onClick={onRestart}
+              >
+                <span className="btn__icon" aria-hidden="true">
+                  ↻
+                </span>
+                <span>Перезапустить задачу</span>
+              </button>
+            ) : (
+              <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
+                {primaryLabel}
+              </button>
+            )}
+            {session && isFinished && (
+              <button type="button" className="btn btn--secondary" onClick={onStartContinuation}>
+                Продолжить вариант
+              </button>
+            )}
+            <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
+              Показать решение
+            </button>
+            {showReviewNav && (
+              <ReviewNav
+                canPrev={reviewCurrent > 0}
+                canNext={reviewCurrent < reviewTotal}
+                onPrev={onReviewPrev}
+                onNext={onReviewNext}
+              />
+            )}
+          </div>
+        </>
+      )}
 
       <div className="stats" aria-label="Статистика сессии">
         <div className="stat">

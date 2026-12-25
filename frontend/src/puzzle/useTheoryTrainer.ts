@@ -24,6 +24,7 @@ import {
 } from './theory';
 import { loadTheoryPrefs, resetTheoryPrefs, saveTheoryPref, type TheoryMode } from './theoryPrefs';
 import { theoryHistoryLength, theoryHistoryPosition } from './theoryReview';
+import { useEngineContinuation, type EngineContinuation } from './useEngineContinuation';
 import { EMPTY_THEORY_STATS, loadTheoryStats, saveTheoryStats, type TheoryStats } from './theoryStats';
 import type { PromoPiece } from './session';
 
@@ -133,6 +134,9 @@ export interface TheoryTrainer {
   previewMainLine: (moveIndex: number) => void;
   /** Показать позицию после хода сыгранной линии/партии (индекс SAN в истории). */
   previewPlayedMove: (moveIndex: number) => void;
+  /** Продолжение варианта против Stockfish после пройденного дебюта/линии. */
+  continuation: EngineContinuation;
+  startContinuation: () => void;
 }
 
 function initialRuntime(): TheoryRunState {
@@ -177,6 +181,7 @@ export function useTheoryTrainer(): TheoryTrainer {
   const [reviewPinned, setReviewPinned] = useState<number | null>(null);
   // Просмотр позиции по клику на название хода (подсказка / главный ход / главная линия).
   const [movePreview, setMovePreview] = useState<TheoryMovePreview | null>(null);
+  const continuation = useEngineContinuation();
 
   const infoRequestedRef = useRef(false);
   const infoRunRef = useRef(0);
@@ -274,6 +279,7 @@ export function useTheoryTrainer(): TheoryTrainer {
 
   async function startOpponent(opening: TheoryOpening, hintOpen: boolean): Promise<void> {
     clearTimer();
+    continuation.stop();
     setReviewPinned(null);
     setMovePreview(null);
     const runId = ++runIdRef.current;
@@ -378,6 +384,7 @@ export function useTheoryTrainer(): TheoryTrainer {
 
   function startLine(opening: TheoryOpening, wantedLineId: string, hintOpen: boolean): void {
     clearTimer();
+    continuation.stop();
     setReviewPinned(null);
     setMovePreview(null);
     runIdRef.current += 1;
@@ -533,6 +540,10 @@ export function useTheoryTrainer(): TheoryTrainer {
   }
 
   function handleMove(from: string, to: string, promotion?: PromoPiece): void {
+    if (continuation.active) {
+      continuation.applyMove(from, to, promotion);
+      return;
+    }
     const cur = runRef.current;
     if (cur.phase !== 'our-turn') return;
     if (reviewPinned !== null || movePreview !== null) return;
@@ -599,6 +610,10 @@ export function useTheoryTrainer(): TheoryTrainer {
   // ---------- История ходов и кликабельные названия ходов ----------
 
   function handleReviewPrev(): void {
+    if (continuation.active) {
+      continuation.handleReviewPrev();
+      return;
+    }
     const cur = runRef.current;
     const total = theoryHistoryLength(cur);
     if (total <= 0) return;
@@ -610,6 +625,10 @@ export function useTheoryTrainer(): TheoryTrainer {
   }
 
   function handleReviewNext(): void {
+    if (continuation.active) {
+      continuation.handleReviewNext();
+      return;
+    }
     const cur = runRef.current;
     const total = theoryHistoryLength(cur);
     if (total <= 0) return;
@@ -618,6 +637,16 @@ export function useTheoryTrainer(): TheoryTrainer {
       const next = Math.min(total, Math.min(Math.max(0, prev), total) + 1);
       return next >= total ? null : next;
     });
+  }
+
+  function startContinuation(): void {
+    const cur = runRef.current;
+    if (cur.phase !== 'done') return;
+    const currentOpening = findOpening(cur.openingId);
+    if (!currentOpening) return;
+    setReviewPinned(null);
+    setMovePreview(null);
+    continuation.start(cur.fen, ourColorFor(cur.openingId, info), cur.lastMove);
   }
 
   function handlePreviewPrev(): void {
@@ -839,6 +868,7 @@ export function useTheoryTrainer(): TheoryTrainer {
 
   function resetPreferences(): void {
     clearTimer();
+    continuation.stop();
     runIdRef.current += 1;
     resetTheoryPrefs();
     const base: TheoryRunState = { ...initialRuntime(), phase: 'loading', hintOpen: true };
@@ -871,15 +901,24 @@ export function useTheoryTrainer(): TheoryTrainer {
     ? Math.min(Math.max(0, movePreview.step), movePreview.steps.length - 1)
     : 0;
   const previewStepView = movePreview ? movePreview.steps[previewIndex] : null;
-  const fen = previewStepView ? previewStepView.fen : (historyView?.fen ?? run.fen);
-  const lastMove = previewStepView
-    ? previewStepView.lastMove
-    : (historyView?.lastMove ?? run.lastMove);
-  const wrongSquares = previewStepView
+  const contActive = continuation.active;
+  const fen = contActive && continuation.boardFen
+    ? continuation.boardFen
+    : previewStepView
+      ? previewStepView.fen
+      : (historyView?.fen ?? run.fen);
+  const lastMove = contActive
+    ? continuation.boardLastMove
+    : previewStepView
+      ? previewStepView.lastMove
+      : (historyView?.lastMove ?? run.lastMove);
+  const wrongSquares = contActive
     ? null
-    : historyView
-      ? historyView.wrongSquares
-      : run.wrongSquares;
+    : previewStepView
+      ? null
+      : historyView
+        ? historyView.wrongSquares
+        : run.wrongSquares;
 
   return {
     info,
@@ -919,5 +958,7 @@ export function useTheoryTrainer(): TheoryTrainer {
     previewNoticeBest,
     previewMainLine,
     previewPlayedMove,
+    continuation,
+    startContinuation,
   };
 }
