@@ -299,25 +299,7 @@ try {
   );
   assert((await page.locator('.wrong-mark').count()) === 1, 'после возврата вперёд крестик ошибки не вернулся');
   assert(await navNext.isDisabled(), 'после возврата к последнему ходу «Следующий ход» недоступен');
-  // Стрелки клавиатуры ← / → делают то же самое, что кнопки «‹» / «›».
-  await page.keyboard.press('ArrowLeft');
-  await page.waitForFunction(
-    () =>
-      document.querySelectorAll('.board-host square.wrong-move').length === 0 &&
-      document.querySelector('.wrong-mark') === null,
-    null,
-    { timeout: 3000 },
-  );
-  assert((await statusText()).includes('Просмотр'), 'стрелка ← клавиатуры должна возвращать на ход назад');
-  await page.keyboard.press('ArrowRight');
-  await page.locator('.status-card--wrong').waitFor({ timeout: 3000 });
-  await page.waitForFunction(
-    () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
-    null,
-    { timeout: 3000 },
-  );
-  assert((await page.locator('.wrong-mark').count()) === 1, 'стрелка → клавиатуры должна возвращать ошибочный ход');
-  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, кнопка перезапуска заменила «Новая задача», стрелки ‹/› и клавиши ←/→ листают историю`);
+  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, кнопка перезапуска заменила «Новая задача», стрелки ‹/› листают историю`);
 
   // 3a. Перезапуск задачи: та же позиция с начала, без нового запроса и без сброса статистики.
   let unexpectedNextPuzzle = 0;
@@ -625,13 +607,16 @@ try {
   await clickSquare('g8');
   await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
   assert((await page.locator('.promotion-choice').count()) === 4, 'оверлей превращения не показался');
-  // Сначала неверная фигура — конь: ошибка с фигурой на доске и крестиком, затем перезапуск и ферзь — мат.
+  // Сначала неверная фигура — конь: ошибка с фигурой на доске и крестиком, затем перезапуск
+  // левой стрелкой клавиатуры (как красной кнопкой) и ферзь — мат.
   await page.getByRole('button', { name: 'Конь', exact: true }).click();
   await page.locator('.status-card--wrong').waitFor({ timeout: 3000 });
   assert((await page.locator('.wrong-mark').count()) === 1, 'после неверного превращения нет крестика на поле g8');
-  await page.getByRole('button', { name: 'Перезапустить задачу' }).click();
+  assert((await page.locator('.panel__actions > .btn--restart').count()) === 1, 'после ошибки нет красной кнопки перезапуска');
+  await page.keyboard.press('ArrowLeft');
   await page.locator('.status-card--player').waitFor({ timeout: 3000 });
-  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска остался крестик ошибки');
+  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска стрелкой ← остался крестик ошибки');
+  assert((await page.locator('.panel__actions > .btn--restart').count()) === 0, 'после перезапуска стрелкой ← осталась кнопка перезапуска');
   await clickSquare('g7');
   await clickSquare('g8');
   await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
@@ -640,7 +625,7 @@ try {
   assert((await page.locator('.solution-line').innerText()).trim() === 'g8=Q#', 'решение превращения не g8=Q#');
   stats = await statValues();
   assert(stats[0] === 2 && stats[1] === 2 && stats[2] === 0, `статистика после превращения: ${stats.join('/')}`);
-  log(`превращение: неверный конь → ошибка, ферзь → ${await page.locator('.solution-line').innerText()}, статистика ${stats.join('/')}`);
+  log(`превращение: неверный конь → ошибка, перезапуск стрелкой ←, ферзь → ${await page.locator('.solution-line').innerText()}, статистика ${stats.join('/')}`);
 
   mockPayload = {
     id: 'e2e-altmate',
@@ -1062,7 +1047,7 @@ try {
   await sleep(400);
   const theoryWrongSnapshot = await boardSnapshot();
   assert(theoryWrongSnapshot !== theoryRootSnapshot, 'ошибочный ход не изменил позицию на доске в теории');
-  // Стрелки «‹» / «›» и клавиши ←/→ листают историю попытки прямо в тренажёре теории.
+  // Стрелки «‹» / «›» листают историю попытки прямо в тренажёре теории; → возвращает к ошибке.
   await theoryNavPrev.click();
   await page.waitForFunction(
     () =>
@@ -1082,14 +1067,6 @@ try {
     null,
     { timeout: 3000 },
   );
-  await page.keyboard.press('ArrowLeft');
-  await page.waitForFunction(
-    () => (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Просмотр: ход 0 из 1'),
-    null,
-    { timeout: 3000 },
-  );
-  await theoryNavNext.click();
-  await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
   // Перезапуск: позиция в начале, крестик и кнопка исчезают, история пуста, статистика сохраняется.
   await theoryRestart.click();
   await theoryRestart.waitFor({ state: 'detached', timeout: 3000 });

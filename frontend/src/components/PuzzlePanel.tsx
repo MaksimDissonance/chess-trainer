@@ -167,7 +167,7 @@ export function PuzzlePanel({
                 type="button"
                 className="btn btn--restart"
                 aria-label="Перезапустить задачу"
-                title="Перезапустить задачу"
+                title="Перезапустить задачу (←)"
                 onClick={onRestart}
               >
                 <span className="btn__icon" aria-hidden="true">

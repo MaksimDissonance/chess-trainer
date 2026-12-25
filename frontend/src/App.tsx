@@ -510,6 +510,11 @@ export default function App() {
         return;
       }
       if (isTheoryView) {
+        if (theory.phase === 'wrong' && isLeft) {
+          event.preventDefault();
+          theory.restart();
+          return;
+        }
         if (theory.continuation.active) {
           event.preventDefault();
           if (isLeft) theory.continuation.handleReviewPrev();
@@ -529,6 +534,11 @@ export default function App() {
         return;
       }
       if (isGamesView) {
+        if (games.phase === 'wrong' && isLeft) {
+          event.preventDefault();
+          games.restart();
+          return;
+        }
         if (games.preview) {
           event.preventDefault();
           if (isLeft) games.handlePreviewPrev();
@@ -546,6 +556,11 @@ export default function App() {
         event.preventDefault();
         if (isLeft) activeRunner.continuation.handleReviewPrev();
         else activeRunner.continuation.handleReviewNext();
+        return;
+      }
+      if (activeRunner.session?.phase === 'wrong' && isLeft) {
+        event.preventDefault();
+        activeRunner.restart();
         return;
       }
       if (activeRunner.loading || activeRunner.revealing) return;
