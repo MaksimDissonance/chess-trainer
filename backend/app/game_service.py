@@ -165,6 +165,92 @@ def get_mistakes(con: sqlite3.Connection, game_id: int) -> list[dict]:
     return [_mistake_from_row(row) for row in rows]
 
 
+def is_analysis_active(con: sqlite3.Connection, game_id: int) -> bool:
+    row = con.execute(
+        "SELECT status FROM game_analyses WHERE game_id = ?", (game_id,)
+    ).fetchone()
+    return row is not None and row["status"] in ("queued", "analyzing")
+
+
+def mark_analysis_queued(
+    con: sqlite3.Connection, game_id: int, settings, total: int
+) -> None:
+    """Ставит анализ в очередь, сбрасывает старые ошибки; коммитит транзакцию."""
+    con.execute("DELETE FROM game_mistakes WHERE game_id = ?", (game_id,))
+    con.execute(
+        """
+        INSERT INTO game_analyses (
+            game_id, status, progress, total, side, inaccuracy, mistake, blunder,
+            movetime_ms, analyzed_at, error
+        ) VALUES (?, 'queued', 0, ?, ?, ?, ?, ?, ?, NULL, NULL)
+        ON CONFLICT(game_id) DO UPDATE SET
+            status = 'queued', progress = 0, total = excluded.total,
+            side = excluded.side, inaccuracy = excluded.inaccuracy,
+            mistake = excluded.mistake, blunder = excluded.blunder,
+            movetime_ms = excluded.movetime_ms, analyzed_at = NULL, error = NULL
+        """,
+        (
+            game_id,
+            total,
+            settings.side,
+            settings.inaccuracy,
+            settings.mistake,
+            settings.blunder,
+            settings.movetime_ms,
+        ),
+    )
+    con.commit()
+
+
+def mark_analysis_progress(
+    con: sqlite3.Connection, game_id: int, progress: int, total: int | None = None
+) -> None:
+    if total is None:
+        con.execute(
+            "UPDATE game_analyses SET status = 'analyzing', progress = ? WHERE game_id = ?",
+            (progress, game_id),
+        )
+    else:
+        con.execute(
+            "UPDATE game_analyses SET status = 'analyzing', progress = ?, total = ? WHERE game_id = ?",
+            (progress, total, game_id),
+        )
+    con.commit()
+
+
+def complete_analysis(
+    con: sqlite3.Connection, game_id: int, mistakes: list[dict], total: int
+) -> None:
+    insert_mistakes(con, game_id, mistakes)
+    con.execute(
+        """
+        UPDATE game_analyses
+        SET status = 'done', progress = ?, total = ?, analyzed_at = ?, error = NULL
+        WHERE game_id = ?
+        """,
+        (total, total, _now(), game_id),
+    )
+    con.commit()
+
+
+def fail_analysis(con: sqlite3.Connection, game_id: int, error: str) -> None:
+    con.execute(
+        "UPDATE game_analyses SET status = 'error', error = ? WHERE game_id = ?",
+        (error, game_id),
+    )
+    con.commit()
+
+
+def recover_interrupted_analyses(con: sqlite3.Connection) -> int:
+    cursor = con.execute(
+        "UPDATE game_analyses SET status = 'error', error = ? "
+        "WHERE status IN ('queued', 'analyzing')",
+        ("Анализ прерван перезапуском сервера — запустите его заново.",),
+    )
+    con.commit()
+    return int(cursor.rowcount)
+
+
 def insert_mistakes(
     con: sqlite3.Connection, game_id: int, mistakes: list[dict]
 ) -> None:

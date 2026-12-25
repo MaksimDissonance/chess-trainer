@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable, Protocol
 
 import chess
@@ -11,7 +15,24 @@ from .evaluation import (
     classify_loss,
     terminal_eval,
 )
-from .stockfish_engine import EngineLine
+from .game_db import connect_games
+from .game_service import (
+    complete_analysis,
+    fail_analysis,
+    is_analysis_active,
+    mark_analysis_progress,
+    mark_analysis_queued,
+    recover_interrupted_analyses,
+)
+from .stockfish_engine import (
+    EngineLine,
+    EngineStatus,
+    EngineUnavailableError,
+    GameBusyError,
+    StockfishRunner,
+    engine_status,
+    find_stockfish,
+)
 
 PIECE_GENITIVE = {
     chess.PAWN: "пешки",
@@ -215,3 +236,137 @@ def analyze_game(
             }
         )
     return mistakes
+
+
+class _AnalysisJob:
+    def __init__(self, game_id: int, settings: AnalysisSettings, engine_path: Path, total: int):
+        self.game_id = game_id
+        self.settings = settings
+        self.engine_path = engine_path
+        self.total = total
+
+
+class GameAnalysisManager:
+    """Очередь фонового анализа партий: один воркер, статусы и прогресс в SQLite."""
+
+    def __init__(
+        self,
+        db_path: Path,
+        runner_factory: Callable[[Path], AnalysisRunner] | None = None,
+        stockfish_path: Path | str | None = None,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self._runner_factory = runner_factory
+        self._uses_default_runner = runner_factory is None
+        self._stockfish_path = stockfish_path
+        self._queue: queue.Queue[_AnalysisJob | None] = queue.Queue()
+        self._worker_lock = threading.Lock()
+        self._worker: threading.Thread | None = None
+        con = connect_games(self.db_path)
+        try:
+            recover_interrupted_analyses(con)
+        finally:
+            con.close()
+
+    def engine_status(self) -> EngineStatus:
+        return engine_status(self._stockfish_path)
+
+    def _resolve_engine_path(self) -> Path:
+        if not self._uses_default_runner:
+            return Path(self._stockfish_path) if self._stockfish_path else Path("stockfish")
+        path = find_stockfish(self._stockfish_path)
+        if path is None:
+            status = engine_status(self._stockfish_path)
+            raise EngineUnavailableError(status.error or "Stockfish не найден")
+        return path
+
+    def is_active(self, game_id: int) -> bool:
+        con = connect_games(self.db_path)
+        try:
+            return is_analysis_active(con, game_id)
+        finally:
+            con.close()
+
+    def start_analysis(self, game_id: int, settings: AnalysisSettings) -> None:
+        engine_path = self._resolve_engine_path()
+        con = connect_games(self.db_path)
+        try:
+            row = con.execute("SELECT moves_json FROM games WHERE id = ?", (game_id,)).fetchone()
+            if row is None:
+                raise LookupError("Партия не найдена")
+            if is_analysis_active(con, game_id):
+                raise GameBusyError("Анализ этой партии уже выполняется")
+            try:
+                moves = json.loads(row["moves_json"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("В партии повреждены данные о ходах") from exc
+            total = len(moves) + 1
+            mark_analysis_queued(con, game_id, settings, total)
+            job = _AnalysisJob(game_id, settings, engine_path, total)
+        finally:
+            con.close()
+        self._queue.put(job)
+        self._ensure_worker()
+
+    def _ensure_worker(self) -> None:
+        with self._worker_lock:
+            if self._worker is not None and self._worker.is_alive():
+                return
+            self._worker = threading.Thread(
+                target=self._worker_loop, name="game-analysis-worker", daemon=True
+            )
+            self._worker.start()
+
+    def _worker_loop(self) -> None:
+        while True:
+            job = self._queue.get()
+            try:
+                if job is None:
+                    return
+                self._process(job)
+            finally:
+                self._queue.task_done()
+
+    def _process(self, job: _AnalysisJob) -> None:
+        con = connect_games(self.db_path)
+        runner: AnalysisRunner | None = None
+        try:
+            row = con.execute(
+                "SELECT start_fen, moves_json FROM games WHERE id = ?", (job.game_id,)
+            ).fetchone()
+            if row is None:
+                return
+            moves = json.loads(row["moves_json"])
+            mark_analysis_progress(con, job.game_id, 0, job.total)
+            try:
+                runner = (
+                    self._runner_factory(job.engine_path)
+                    if self._runner_factory is not None
+                    else StockfishRunner(job.engine_path)
+                )
+
+                def on_progress(done: int, total: int) -> None:
+                    mark_analysis_progress(con, job.game_id, done, total)
+
+                mistakes = analyze_game(
+                    row["start_fen"], moves, runner, job.settings, progress=on_progress
+                )
+                complete_analysis(con, job.game_id, mistakes, job.total)
+            except Exception as exc:  # noqa: BLE001 - любая ошибка анализа → статус error
+                fail_analysis(con, job.game_id, str(exc) or "Не удалось проанализировать партию")
+            finally:
+                if runner is not None:
+                    try:
+                        runner.close()
+                    except Exception:
+                        pass
+        finally:
+            con.close()
+
+    def close(self) -> None:
+        """Останавливает воркер (для тестов); незавершённые задачи не отменяет."""
+        self._queue.put(None)
+        worker = self._worker
+        if worker is not None:
+            worker.join(timeout=5.0)
+
