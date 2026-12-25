@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import type { OpeningsMeta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
 import { historyLength, type SessionState } from '../puzzle/session';
+import { parseOpeningTheoryLine, type TheoryPreview } from '../puzzle/openingsTheory';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
@@ -17,6 +19,7 @@ interface OpeningsPanelProps {
   stats: Stats;
   reviewStep: number;
   viewingHistory: boolean;
+  theoryPreview: TheoryPreview | null;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
   onRange: (range: RatingRange) => void;
@@ -27,6 +30,7 @@ interface OpeningsPanelProps {
   onReviewSelect: (moveIndex: number) => void;
   onReviewPrev: () => void;
   onReviewNext: () => void;
+  onTheoryPreview: (preview: TheoryPreview | null) => void;
 }
 
 export function OpeningsPanel({
@@ -41,6 +45,7 @@ export function OpeningsPanel({
   stats,
   reviewStep,
   viewingHistory,
+  theoryPreview,
   onOpening,
   onSituation,
   onRange,
@@ -51,10 +56,15 @@ export function OpeningsPanel({
   onReviewSelect,
   onReviewPrev,
   onReviewNext,
+  onTheoryPreview,
 }: OpeningsPanelProps) {
   const opening = meta.openings.find((o) => o.id === openingId) ?? meta.openings[0];
   const situation =
     opening?.situations.find((s) => s.id === situationId) ?? opening?.situations[0];
+  const parsedLines = useMemo(
+    () => (opening ? opening.lines.map((line) => parseOpeningTheoryLine(opening.id, line)) : []),
+    [opening],
+  );
 
   const phase = session?.phase;
   const isFinished = phase === 'solved' || phase === 'revealed';
@@ -66,8 +76,12 @@ export function OpeningsPanel({
   const showReviewNav = Boolean(session) && !loading && !revealing && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
-  const status =
-    viewingHistory && session && !isFinished
+  const status = theoryPreview
+    ? {
+        tone: 'idle' as const,
+        title: `Теория дебюта: позиция после хода ${theoryPreview.san}. Нажмите «Вернуться к задаче», чтобы продолжить.`,
+      }
+    : viewingHistory && session && !isFinished
       ? {
           tone: 'idle' as const,
           title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
@@ -114,8 +128,51 @@ export function OpeningsPanel({
           </ul>
           <div className="theory__subtitle">Основные варианты</div>
           <ul className="theory__list theory__list--lines">
-            {opening.lines.map((line, index) => (
-              <li key={index}>{line}</li>
+            {parsedLines.map((parsed, lineIndex) => (
+              <li key={lineIndex}>
+                {parsed.tokens.map((token, tokenIndex) => {
+                  const gap = tokenIndex > 0 ? ' ' : '';
+                  if (token.kind === 'text') {
+                    return (
+                      <span key={tokenIndex}>
+                        {gap}
+                        {token.text}
+                      </span>
+                    );
+                  }
+                  const moveIndex = parsed.moves.indexOf(token);
+                  const key = `${lineIndex}-${moveIndex}`;
+                  const active = theoryPreview?.activeKey === key;
+                  return (
+                    <span key={tokenIndex}>
+                      {gap}
+                      {token.moveNumber !== null && (
+                        <span className="theory-move-num">{token.moveNumber}.</span>
+                      )}
+                      <button
+                        type="button"
+                        className={`theory-move${active ? ' theory-move--active' : ''}`}
+                        title={`Показать на доске позицию после хода ${token.san}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (active) {
+                            onTheoryPreview(null);
+                          } else {
+                            onTheoryPreview({
+                              fen: token.fenAfter,
+                              lastMove: token.lastMove,
+                              san: token.san,
+                              activeKey: key,
+                            });
+                          }
+                        }}
+                      >
+                        {token.san}
+                      </button>
+                    </span>
+                  );
+                })}
+              </li>
             ))}
           </ul>
         </div>
@@ -155,6 +212,15 @@ export function OpeningsPanel({
         </div>
       )}
 
+      {theoryPreview && (
+        <div className="theory-preview-bar" role="status">
+          <span>На доске: теория — позиция после хода {theoryPreview.san}</span>
+          <button type="button" className="link-btn" onClick={() => onTheoryPreview(null)}>
+            Вернуться к задаче
+          </button>
+        </div>
+      )}
+
       <div
         className={`status-card status-card--${status.tone}${loading || revealing ? ' status-card--dim' : ''}`}
         aria-live="polite"
@@ -170,7 +236,7 @@ export function OpeningsPanel({
           </div>
         )}
         <div className="status-text">{status.title}</div>
-        {showSolution && session && (
+        {showSolution && !theoryPreview && session && (
           <SolutionLine
             moves={session.solutionSan}
             activePly={reviewCurrent}
@@ -200,7 +266,7 @@ export function OpeningsPanel({
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>
-        {showReviewNav && (
+        {showReviewNav && !theoryPreview && (
           <ReviewNav
             canPrev={reviewCurrent > 0}
             canNext={reviewCurrent < reviewTotal}

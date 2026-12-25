@@ -21,6 +21,7 @@ import {
 } from './puzzle/rating';
 import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
 import { historyPosition } from './puzzle/session';
+import type { TheoryPreview } from './puzzle/openingsTheory';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -103,6 +104,7 @@ export default function App() {
     loadWith: loadOpeningWith,
     reload: reloadOpening,
     restart: restartOpening,
+    handleReveal: revealOpening,
     resetStats: resetOpeningStats,
   } = openingRunner;
 
@@ -110,6 +112,8 @@ export default function App() {
   const [openingsTab, setOpeningsTab] = useState<OpeningsTab>(() =>
     readSetting(STORAGE_OPENINGS_TAB, 'puzzles') === 'theory' ? 'theory' : 'puzzles',
   );
+  // Просмотр хода из теории дебюта на доске (вкладка «Задачи» раздела «Дебюты»).
+  const [theoryPreview, setTheoryPreview] = useState<TheoryPreview | null>(null);
   const theory = useTheoryTrainer();
   const {
     ensureLoaded: ensureTheoryLoaded,
@@ -170,6 +174,7 @@ export default function App() {
     ) => {
       openingsRequestedRef.current = true;
       const runId = ++openingsRunRef.current;
+      setTheoryPreview(null);
       setOpeningsError(null);
       try {
         const data = await fetchOpenings(nextRange);
@@ -221,11 +226,13 @@ export default function App() {
   }, [mode, openingsTab]);
 
   const handleOpeningsTab = useCallback((tab: OpeningsTab) => {
+    setTheoryPreview(null);
     setOpeningsTab(tab);
     writeSetting(STORAGE_OPENINGS_TAB, tab);
   }, []);
 
   const handleSelectMode = useCallback((next: AppMode) => {
+    setTheoryPreview(null);
     setMode(next);
     writeSetting(STORAGE_MODE, next);
   }, []);
@@ -268,6 +275,7 @@ export default function App() {
       if (!opening) return;
       const situation = opening.situations[0];
       if (!situation) return;
+      setTheoryPreview(null);
       setOpeningId(opening.id);
       setSituationId(situation.id);
       writeSetting(STORAGE_OPENING, opening.id);
@@ -288,6 +296,7 @@ export default function App() {
   const handleSituation = useCallback(
     (nextSituationId: string) => {
       if (nextSituationId === situationId) return;
+      setTheoryPreview(null);
       setSituationId(nextSituationId);
       writeSetting(STORAGE_SITUATION, nextSituationId);
       void loadOpeningWith((exclude) =>
@@ -316,6 +325,7 @@ export default function App() {
   );
 
   const handleOpeningsNew = useCallback(() => {
+    setTheoryPreview(null);
     if (!openings) {
       if (!openingsRequestedRef.current) {
         void fetchOpeningsData(openingRange, openingId, situationId);
@@ -326,6 +336,7 @@ export default function App() {
   }, [openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
 
   const handleOpeningsRetry = useCallback(() => {
+    setTheoryPreview(null);
     if (openingsError) {
       void fetchOpeningsData(openingRange, openingId, situationId);
       return;
@@ -337,6 +348,16 @@ export default function App() {
     }
     void reloadOpening();
   }, [openingsError, openings, fetchOpeningsData, openingRange, openingId, situationId, reloadOpening]);
+
+  const handleOpeningsRestart = useCallback(() => {
+    setTheoryPreview(null);
+    restartOpening();
+  }, [restartOpening]);
+
+  const handleOpeningsReveal = useCallback(() => {
+    setTheoryPreview(null);
+    revealOpening();
+  }, [revealOpening]);
 
   const handleResetStats = useCallback(() => {
     resetTacticsStats();
@@ -368,6 +389,8 @@ export default function App() {
   const orientation = isTheoryView
     ? theory.ourColor
     : (activeSession?.playerColor ?? 'white');
+  // Просмотр хода из теории дебюта (только на вкладке «Задачи» раздела «Дебюты»).
+  const preview = mode === 'openings' && openingsTab === 'puzzles' ? theoryPreview : null;
   // Доска показывает позицию из истории текущей попытки: по умолчанию — текущую/конечную
   // (reviewStep = historyLength), а стрелками можно вернуться на ход назад и вперёд.
   const reviewView = activeSession
@@ -375,30 +398,64 @@ export default function App() {
     : null;
   const boardFen = isTheoryView
     ? theory.fen
-    : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
+    : preview
+      ? preview.fen
+      : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
   const boardLastMove = isTheoryView
     ? theory.lastMove
-    : activeRunner.revealFrame
-      ? activeRunner.revealFrame.lastMove
-      : (reviewView?.lastMove ?? null);
+    : preview
+      ? preview.lastMove
+      : activeRunner.revealFrame
+        ? activeRunner.revealFrame.lastMove
+        : (reviewView?.lastMove ?? null);
   const boardWrongSquares = isTheoryView
     ? theory.wrongSquares
-    : activeRunner.revealFrame || activeRunner.revealing
+    : preview
       ? null
-      : (reviewView?.wrongSquares ?? null);
+      : activeRunner.revealFrame || activeRunner.revealing
+        ? null
+        : (reviewView?.wrongSquares ?? null);
   const movableColor = isTheoryView
     ? theory.phase === 'our-turn'
       ? theory.ourColor
       : undefined
-    : activeSession &&
-        activeSession.phase === 'player' &&
-        !activeRunner.revealFrame &&
-        !activeRunner.loading &&
-        !activeRunner.revealing &&
-        !activeRunner.viewingHistory
-      ? activeSession.playerColor
-      : undefined;
+    : preview
+      ? undefined
+      : activeSession &&
+          activeSession.phase === 'player' &&
+          !activeRunner.revealFrame &&
+          !activeRunner.loading &&
+          !activeRunner.revealing &&
+          !activeRunner.viewingHistory
+        ? activeSession.playerColor
+        : undefined;
   const handleBoardMove = isTheoryView ? handleTheoryMove : activeRunner.handleMove;
+
+  // Стрелки клавиатуры ← / → листают историю ходов задачи (те же действия, что у кнопок «‹» / «›»).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (mode === 'settings') return;
+      if (mode === 'openings' && openingsTab !== 'puzzles') return;
+      if (theoryPreview) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+        if (target.closest('.rating-select__menu')) return;
+      }
+      if (activeRunner.loading || activeRunner.revealing) return;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        activeRunner.handleReviewPrev();
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        activeRunner.handleReviewNext();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, openingsTab, activeRunner, theoryPreview]);
 
   const fatalError = mode === 'tactics' ? metaError : null;
   const title =
@@ -520,14 +577,16 @@ export default function App() {
                     onSituation={handleSituation}
                     onRange={handleOpeningRange}
                     onNew={handleOpeningsNew}
-                    onRestart={restartOpening}
-                    onReveal={openingRunner.handleReveal}
+                    onRestart={handleOpeningsRestart}
+                    onReveal={handleOpeningsReveal}
                     onRetry={handleOpeningsRetry}
                     reviewStep={openingRunner.reviewStep}
                     viewingHistory={openingRunner.viewingHistory}
+                    theoryPreview={theoryPreview}
                     onReviewSelect={openingRunner.handleReviewSelect}
                     onReviewPrev={openingRunner.handleReviewPrev}
                     onReviewNext={openingRunner.handleReviewNext}
+                    onTheoryPreview={setTheoryPreview}
                   />
                 ) : (
                   <section className="panel" aria-label="Дебюты">

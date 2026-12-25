@@ -17,6 +17,7 @@
   --warning: #f7c631;
   --board-light: #eeeed2;
   --board-dark: #769656;
+  --board-size: min(74vh, 680px);
   --radius: 10px;
   --sidebar-w: 232px;
   color-scheme: dark;
@@ -188,13 +189,16 @@ button {
 
 .content {
   display: flex;
-  align-items: center;
+  /* Высота блока контента всегда равна доске: панель может быть выше и расти вниз,
+     не сдвигая заголовок, вкладки и доску (например, при раскрытии теории). */
+  height: var(--board-size);
+  align-items: flex-start;
   gap: 24px;
 }
 
 .board-column {
   flex: 0 0 auto;
-  width: min(74vh, 680px);
+  width: var(--board-size);
   max-width: 100%;
 }
 
@@ -826,8 +830,13 @@ button {
 }
 
 .theory {
+  position: relative;
   border-radius: 8px;
   background: var(--inset-bg);
+}
+
+.theory[open] {
+  z-index: 40;
 }
 
 .theory__summary {
@@ -857,11 +866,100 @@ button {
   transform: rotate(90deg);
 }
 
+/* Раскрытая теория — всплывающая панель поверх содержимого: раскрытие не меняет
+   высоту страницы и ничего не сдвигает на сайте. */
 .theory__body {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 50;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 12px 12px;
+  max-height: min(60vh, 440px);
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.55);
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-hover) transparent;
+  animation: theory-pop 0.14s ease-out;
+}
+
+.theory__body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.theory__body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--surface-hover);
+}
+
+.theory__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes theory-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Кликабельные ходы в строках теории: показывают позицию на доске. */
+.theory-move {
+  padding: 0 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.theory-move:hover {
+  background: var(--accent-soft);
+  color: #ffffff;
+}
+
+.theory-move:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.theory-move--active,
+.theory-move--active:hover {
+  background: var(--accent);
+  color: #1c2a10;
+}
+
+.theory-move-num {
+  color: var(--muted);
+}
+
+.theory-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(129, 182, 76, 0.35);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .theory__text {
@@ -1465,6 +1563,7 @@ button {
 
 @media (max-width: 1080px) {
   .content {
+    height: auto;
     flex-direction: column;
     align-items: center;
     justify-content: center;

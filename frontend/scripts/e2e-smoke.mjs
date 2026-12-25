@@ -221,7 +221,25 @@ try {
   );
   assert((await page.locator('.wrong-mark').count()) === 1, 'после возврата вперёд крестик ошибки не вернулся');
   assert(await navNext.isDisabled(), 'после возврата к последнему ходу «Следующий ход» недоступен');
-  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, кнопка перезапуска заменила «Новая задача», стрелки ‹/› листают историю`);
+  // Стрелки клавиатуры ← / → делают то же самое, что кнопки «‹» / «›».
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.board-host square.wrong-move').length === 0 &&
+      document.querySelector('.wrong-mark') === null,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await statusText()).includes('Просмотр'), 'стрелка ← клавиатуры должна возвращать на ход назад');
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.status-card--wrong').waitFor({ timeout: 3000 });
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.wrong-mark').count()) === 1, 'стрелка → клавиатуры должна возвращать ошибочный ход');
+  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, кнопка перезапуска заменила «Новая задача», стрелки ‹/› и клавиши ←/→ листают историю`);
 
   // 3a. Перезапуск задачи: та же позиция с начала, без нового запроса и без сброса статистики.
   let unexpectedNextPuzzle = 0;
@@ -629,11 +647,63 @@ try {
     `дебюты: ${openingsMeta.openings.length} дебюта, французская — ${openingsMeta.openings[0].situations.length} ситуаций, задача ${openingPuzzle.id}`,
   );
 
-  // теория раскрывается и содержит варианты
+  // Раскрытие теории — всплывающая панель: заголовок, вкладки, доска и панель не сдвигаются.
+  const measureLayout = () =>
+    page.evaluate(() => {
+      const rect = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {
+          top: Math.round(r.top + window.scrollY),
+          left: Math.round(r.left),
+          height: Math.round(r.height),
+        };
+      };
+      return {
+        topbar: rect('.topbar'),
+        tabs: rect('.tabs'),
+        board: rect('.board-column'),
+        panel: rect('.panel--openings'),
+        scrollH: document.documentElement.scrollHeight,
+      };
+    });
+  const layoutBeforeTheory = await measureLayout();
+  await sleep(500); // даём доиграть анимациям доски после загрузки задачи
+  const boardSnapshotBeforeTheory = await boardSnapshot();
   await page.locator('.theory__summary').click();
   await page.locator('.theory__list--lines li').first().waitFor({ state: 'visible', timeout: 3000 });
   assert((await page.locator('.theory__list--lines li').count()) >= 5, 'в теории мало основных вариантов');
+  const layoutAfterTheory = await measureLayout();
+  assert(
+    JSON.stringify(layoutAfterTheory) === JSON.stringify(layoutBeforeTheory),
+    `раскрытие теории сдвинуло страницу: ${JSON.stringify(layoutBeforeTheory)} -> ${JSON.stringify(layoutAfterTheory)}`,
+  );
+  // Ходы в теории кликабельны: показывают позицию на доске, «Вернуться к задаче» возвращает задачу.
+  const theoryMoves = page.locator('.theory__list--lines .theory-move');
+  assert((await theoryMoves.count()) >= 10, 'в теории нет кликабельных ходов');
+  await theoryMoves.nth(1).click();
+  await page.locator('.theory-preview-bar').waitFor({ state: 'visible', timeout: 3000 });
+  assert((await page.locator('.theory-preview-bar').innerText()).includes('Вернуться к задаче'), 'нет кнопки возврата к задаче');
+  assert((await statusText()).includes('Теория дебюта'), 'статус не сообщает о просмотре теории');
+  assert((await theoryMoves.nth(1).getAttribute('aria-pressed')) === 'true', 'активный ход теории не подсвечен');
+  await sleep(400);
+  assert((await boardSnapshot()) !== boardSnapshotBeforeTheory, 'клик по ходу теории не изменил позицию на доске');
+  await page.getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
+  await page.locator('.theory-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
+  await sleep(600);
+  assert((await boardSnapshot()) === boardSnapshotBeforeTheory, 'после возврата к задаче позиция на доске не восстановилась');
   await page.locator('.theory__summary').click();
+
+  // Заголовок «Дебюты» и вкладки опущены к доске (как заголовок в «Задачах»), без огромных разрывов.
+  const gaps = {
+    titleTop: layoutBeforeTheory.topbar.top,
+    titleToTabs: layoutBeforeTheory.tabs.top - (layoutBeforeTheory.topbar.top + layoutBeforeTheory.topbar.height),
+    tabsToBoard: layoutBeforeTheory.board.top - (layoutBeforeTheory.tabs.top + layoutBeforeTheory.tabs.height),
+  };
+  assert(gaps.titleTop > 70, `заголовок «Дебюты» слишком высоко: ${gaps.titleTop}`);
+  assert(gaps.titleToTabs <= 30, `слишком большой разрыв между заголовком и вкладками: ${gaps.titleToTabs}`);
+  assert(gaps.tabsToBoard <= 40, `слишком большой разрыв между вкладками и доской: ${gaps.tabsToBoard}`);
 
   // переключаемся на лондонскую систему
   const londonResponse = page.waitForResponse(
@@ -747,6 +817,7 @@ try {
       response.url().endsWith('path=') &&
       response.status() === 200,
   );
+  const layoutBeforeTheoryTab = await measureLayout();
   await page.getByRole('tab', { name: 'Теория', exact: true }).click();
   const theoryInfo = await (await theoryInfoResponse).json();
   const theoryRoot = await (await theoryRootResponse).json();
@@ -756,6 +827,13 @@ try {
   );
   assert(theoryRoot.ourTurn === true && theoryRoot.moves[0]?.uci === 'e7e6', 'корень французской защиты не тот');
   await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+  const layoutAfterTheoryTab = await measureLayout();
+  for (const key of ['topbar', 'tabs', 'board']) {
+    assert(
+      JSON.stringify(layoutAfterTheoryTab[key]) === JSON.stringify(layoutBeforeTheoryTab[key]),
+      `переключение на вкладку «Теория» сдвинуло ${key}: ${JSON.stringify(layoutBeforeTheoryTab[key])} -> ${JSON.stringify(layoutAfterTheoryTab[key])}`,
+    );
+  }
   assert((await page.locator('.board-host').getAttribute('class'))?.includes('orientation-black'), 'доска во французской защите не развёрнута за чёрных');
   await page.locator('.panel--theory .theory-hint__move--best').waitFor({ timeout: 3000 });
   assert((await page.locator('.panel--theory .theory-hint__move--best .theory-hint__san').innerText()).trim() === 'e6', 'подсказка не показывает главный ход e6');

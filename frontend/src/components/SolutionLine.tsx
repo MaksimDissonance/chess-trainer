@@ -44,7 +44,7 @@ export function ReviewNav({ canPrev, canNext, onPrev, onNext }: ReviewNavProps) 
         type="button"
         className="review-nav__btn"
         aria-label="Предыдущий ход"
-        title="Предыдущий ход"
+        title="Предыдущий ход (←)"
         disabled={!canPrev}
         onClick={onPrev}
       >
@@ -54,7 +54,7 @@ export function ReviewNav({ canPrev, canNext, onPrev, onNext }: ReviewNavProps) 
         type="button"
         className="review-nav__btn"
         aria-label="Следующий ход"
-        title="Следующий ход"
+        title="Следующий ход (→)"
         disabled={!canNext}
         onClick={onNext}
       >
