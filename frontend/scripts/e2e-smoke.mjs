@@ -49,9 +49,13 @@ const browser = await chromium.launch({ executablePath, headless: true });
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, locale: 'ru-RU' });
 const page = await context.newPage();
 const pageErrors = [];
+const httpErrors = [];
 page.on('pageerror', (error) => pageErrors.push(`pageerror: ${error.message}`));
 page.on('console', (message) => {
   if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`);
+});
+page.on('response', (response) => {
+  if (response.status() >= 400) httpErrors.push(`${response.status()} ${response.request().method()} ${response.url()}`);
 });
 
 const boardLocator = page.locator('.board-host cg-board');
@@ -130,6 +134,14 @@ try {
   await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
   const puzzle = await (await firstResponse).json();
   await page.locator('.status-card--player').waitFor({ timeout: 10000 });
+  // Столбик оценки есть у доски в тактике и получает живую оценку Stockfish.
+  await page.locator('.eval-bar').waitFor({ state: 'visible', timeout: 5000 });
+  await page.locator('.eval-bar[data-eval="ready"]').waitFor({ timeout: 10000 });
+  assert((await page.locator('.eval-bar').count()) === 1, 'у доски должен быть один столбик оценки');
+  assert(
+    /^\d+(\.\d+)?$/.test((await page.locator('.eval-bar').getAttribute('data-white-win')) ?? ''),
+    'у готового столбика оценки нет доли белых data-white-win',
+  );
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);
   const initialStatus = `${puzzle.sideToMove === 'black' ? 'Ход чёрных' : 'Ход белых'} — найдите лучшую комбинацию.`;
   assert((await statusText()).trim() === initialStatus, `в начале задачи ожидался текст «${initialStatus}», получили «${(await statusText()).trim()}»`);
@@ -1417,13 +1429,204 @@ try {
   assert((await page.locator('.panel--theory .theory-hint__move--best .theory-hint__san').innerText()).trim() === 'e6', 'после сброса настроек подсказка теории не e6');
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/0/0', `сброс настроек не должен менять статистику теории: ${theoryStats.join('/')}`);
+  await page.locator('.eval-bar[data-eval="ready"]').waitFor({ timeout: 10000 });
+  assert((await page.locator('.eval-bar').count()) === 1, 'в тренажёре теории нет столбика оценки');
   log('сброс настроек: теория снова открывает французскую защиту в режиме «Соперник», статистика 0/0/0');
 
-  assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')}`);
+  // 11. «Анализ партий»: импорт PGN с chess.com, Stockfish NNUE, тренировка ошибок и столбик оценки.
+  const API_BASE = process.env.E2E_BACKEND_URL ?? 'http://127.0.0.1:8000';
+  const apiJson = async (path, options) => {
+    const response = await fetch(`${API_BASE}${path}`, options);
+    const body = await response.json().catch(() => null);
+    return { status: response.status, body };
+  };
+  // Чистим возможные партии от прошлых запусков.
+  const staleGames = await apiJson('/api/games');
+  for (const stale of staleGames.body?.games ?? []) {
+    await apiJson(`/api/games/${stale.id}`, { method: 'DELETE' });
+  }
+  const engineInfo = await apiJson('/api/games/engine');
+  assert(engineInfo.body?.available === true, `Stockfish не найден для E2E: ${engineInfo.body?.error ?? 'нет данных'}`);
+
+  await page.getByRole('button', { name: 'Анализ партий', exact: true }).click();
+  await page.locator('.panel--games').waitFor({ timeout: 5000 });
+  assert((await page.locator('.topbar__title').innerText()).trim() === 'Анализ партий', 'заголовок не «Анализ партий»');
+  assert((await page.getByRole('tab', { name: 'Партии', exact: true }).count()) === 1, 'нет вкладки «Партии»');
+  assert((await page.getByRole('tab', { name: 'Тренировка ошибок', exact: true }).count()) === 1, 'нет вкладки «Тренировка ошибок»');
+  await page.locator('.eval-bar').waitFor({ state: 'visible', timeout: 5000 });
+
+  // Ник «alice» должен подсветить сторону Alice в обеих партиях (за белых и за чёрных).
+  await page.getByLabel('Мой ник на chess.com').fill('alice');
+  await page.getByLabel('Время на позицию, мс').fill('150');
+  const stamp = Date.now();
+  const gamesPgn = `[Event "E2E ${stamp} A"]
+[Site "https://www.chess.com/game/live/1"]
+[Date "2026.12.25"]
+[White "Alice"]
+[Black "Bob"]
+[Result "0-1"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+
+1. f3 e5 2. g4 Qh4# 0-1
+
+[Event "E2E ${stamp} B"]
+[Site "https://www.chess.com/game/live/2"]
+[Date "2026.12.25"]
+[White "Carol"]
+[Black "Alice"]
+[Result "1-0"]
+[WhiteElo "1600"]
+[BlackElo "1550"]
+
+1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0
+`;
+  await page.getByLabel('PGN для импорта').fill(gamesPgn);
+  await page.getByRole('button', { name: 'Импортировать', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.game-card').length === 2, null, { timeout: 5000 });
+  assert((await page.locator('.panel--games .game-import__result').innerText()).includes('Импортировано: 2'), 'результат импорта не 2 партии');
+  assert((await page.locator('.game-card .game-you').count()) === 2, 'ник «вы» не подсвечен у обеих партий (белые и чёрные)');
+  const cardTexts = await page.locator('.game-card').allInnerTexts();
+  assert(cardTexts.some((t) => t.includes('Alice') && t.includes('вы') && t.includes('Bob')), 'нет карточки Alice (белые) с «вы»');
+  assert(cardTexts.some((t) => t.includes('Carol') && t.includes('Alice') && t.includes('вы')), 'нет карточки Alice (чёрные) с «вы»');
+
+  // Повторный импорт того же PGN — дубли не создаются.
+  await page.getByLabel('PGN для импорта').fill(gamesPgn);
+  await page.getByRole('button', { name: 'Импортировать', exact: true }).click();
+  await page.waitForFunction(() => (document.querySelector('.panel--games .game-import__result')?.textContent ?? '').includes('дублей: 2'), null, { timeout: 5000 });
+  assert((await page.locator('.game-card').count()) === 2, 'дубли PGN создали лишние карточки');
+  log('анализ партий: импорт PGN (2 партии, «вы» у белых и чёрных), дубли не импортируются');
+
+  // Запускаем анализ обеих партий и ждём завершения.
+  const analyzeButtons = page.locator('.game-card').getByRole('button', { name: 'Анализировать', exact: true });
+  assert((await analyzeButtons.count()) === 2, 'у двух партий нет кнопок «Анализировать»');
+  await analyzeButtons.nth(0).click();
+  await analyzeButtons.nth(1).click();
+  await page.waitForFunction(() => document.querySelectorAll('.game-card .game-status-line--done').length === 2, null, { timeout: 60000 });
+  assert((await page.locator('.game-card').getByRole('button', { name: 'Переанализировать', exact: true }).count()) === 2, 'после анализа нет кнопок «Переанализировать»');
+  const gamesAfter = (await apiJson('/api/games')).body.games;
+  assert(gamesAfter.length === 2, 'в базе не 2 партии после импорта');
+  const expectedTasks = [];
+  for (const game of gamesAfter) {
+    const mistakesBody = (await apiJson(`/api/games/${game.id}/mistakes`)).body;
+    for (const item of mistakesBody.mistakes) {
+      if (item.classification === 'mistake' || item.classification === 'blunder') expectedTasks.push(item);
+    }
+  }
+  assert(expectedTasks.length === 2, `ожидались 2 задачи (ошибка/зевок), нашли ${expectedTasks.length}`);
+  assert(
+    expectedTasks.some((t) => t.color === 'white') && expectedTasks.some((t) => t.color === 'black'),
+    'при анализе обеих сторон задачи должны быть и за белых, и за чёрных',
+  );
+  log(`анализ партий: Stockfish проанализировал 2 партии, задач ${expectedTasks.length} (белые и чёрные)`);
+
+  // «Тренировать ошибки» из карточки партии Alice — фильтр на одну партию, затем «Все партии».
+  const aliceWhiteCard = page.locator('.game-card').filter({ hasText: 'Bob' }).filter({ hasText: 'Alice' });
+  await aliceWhiteCard.getByRole('button', { name: 'Тренировать ошибки', exact: true }).click();
+  await page.locator('.panel--games .status-card').waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => (document.querySelector('.panel--games .badge')?.textContent ?? '').includes('Ошибка 1 из 1'), null, { timeout: 5000 });
+  assert((await page.locator('.panel--games .game-trainer-head').innerText()).includes('Alice — Bob'), 'фильтр тренировки не на партии Alice — Bob');
+  await page.locator('.panel--games').getByRole('button', { name: 'Все партии', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.panel--games .badge').length > 0 && Array.from(document.querySelectorAll('.panel--games .badge')).some((b) => b.textContent?.includes('Ошибка 1 из 2')), null, { timeout: 5000 });
+  const task = expectedTasks[0];
+  const task2 = expectedTasks[1];
+  const taskSideText = task.color === 'black' ? 'Ход чёрных — найдите лучший ход.' : 'Ход белых — найдите лучший ход.';
+  await page.waitForFunction((text) => (document.querySelector('.panel--games .status-text')?.textContent ?? '') === text, taskSideText, { timeout: 5000 });
+  assert((await page.locator('.eval-bar').getAttribute('data-orientation')) === task.color, 'доска не развёрнута за сторону ошибки');
+  await page.locator('.eval-bar[data-eval="ready"]').waitFor({ timeout: 5000 });
+  const evalBeforeTask = await page.locator('.eval-bar').getAttribute('data-white-win');
+
+  // Неверный ход: крестик, подсветка, без отката, кнопка «↻ Перезапустить задачу», стрелки истории.
+  const wrongUci = ['a7a6', 'h7h6', 'd7d6'].find((u) => !task.acceptedUcis.includes(u)) ?? 'a7a6';
+  await clickSquare(wrongUci.slice(0, 2));
+  await clickSquare(wrongUci.slice(2, 4));
+  await page.locator('.panel--games .status-card--wrong').waitFor({ timeout: 3000 });
+  assert((await page.locator('.panel--games .status-text').innerText()).includes('Неверно — перезапустите задачу'), 'нет статуса ошибки в тренировке');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'нет крестика ошибки в тренировке');
+  const gameRestart = page.locator('.panel--games .panel__actions > .btn--restart');
+  await gameRestart.waitFor({ state: 'visible', timeout: 3000 });
+  assert((await gameRestart.innerText()).replace(/\s+/g, ' ').trim() === '↻ Перезапустить задачу', 'кнопка перезапуска в тренировке без текста');
+  await sleep(800);
+  assert((await page.locator('.panel--games .status-card--wrong').count()) === 1, 'в тренировке ошибка откатилась сама');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'крестик ошибки в тренировке исчез без перезапуска');
+  const gameNavPrev = page.locator('.panel--games').getByRole('button', { name: 'Предыдущий ход', exact: true });
+  const gameNavNext = page.locator('.panel--games').getByRole('button', { name: 'Следующий ход', exact: true });
+  await page.locator('.panel--games .review-nav').waitFor({ state: 'visible', timeout: 3000 });
+  assert(!(await gameNavPrev.isDisabled()) && (await gameNavNext.isDisabled()), 'стрелки истории в тренировке не в краевых состояниях');
+  await gameNavPrev.click();
+  await page.waitForFunction(() => (document.querySelector('.panel--games .status-text')?.textContent ?? '').includes('Просмотр: ход 0 из 1'), null, { timeout: 3000 });
+  assert((await page.locator('.wrong-mark').count()) === 0, 'на шаге 0 истории остался крестик');
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.panel--games .status-card--wrong').waitFor({ timeout: 3000 });
+  assert((await page.locator('.wrong-mark').count()) === 1, 'клавиша → не вернула ошибочный ход');
+  await gameRestart.click();
+  await page.locator('.panel--games .status-card--player').waitFor({ timeout: 3000 });
+  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска тренировки остался крестик');
+  assert((await page.locator('.panel--games .review-nav').count()) === 0, 'после перезапуска тренировки остались стрелки истории');
+
+  // Подсказка-идея (без готового хода), затем верный ход.
+  await page.locator('.panel--games').getByRole('button', { name: 'Подсказка', exact: true }).click();
+  const hintText = await page.locator('.game-hint__text').innerText();
+  assert(hintText.length > 3, 'подсказка пустая');
+  assert(!hintText.includes(task.bestSan) && !hintText.includes(task.bestUci), 'подсказка раскрывает готовый ход');
+  await page.locator('.panel--games').getByRole('button', { name: 'Скрыть подсказку', exact: true }).click();
+  await clickSquare(task.bestUci.slice(0, 2));
+  await clickSquare(task.bestUci.slice(2, 4));
+  await page.waitForFunction(() => (document.querySelector('.panel--games .status-text')?.textContent ?? '').includes('Верно!'), null, { timeout: 5000 });
+  await page.locator('.game-analysis').waitFor({ state: 'visible', timeout: 3000 });
+  const analysisText = await page.locator('.game-analysis').innerText();
+  assert(analysisText.includes(task.bestSan) && analysisText.includes(task.playedSan), 'в разборе нет лучшего или сыгранного хода');
+  assert(analysisText.includes('Оценка (за белых)') && analysisText.includes('потеря'), 'в разборе нет оценки/потери');
+
+  // Клик по ходу варианта Stockfish: плашка, просмотр, стрелки ←/→, возврат; столбик оценки обновляется.
+  const pvButtons = page.locator('.panel--games .game-analysis .solution-line .solution-move');
+  assert((await pvButtons.count()) > 0, 'в разборе нет кликабельных ходов варианта');
+  await pvButtons.first().click();
+  await page.locator('.game-preview-bar').waitFor({ state: 'visible', timeout: 3000 });
+  assert((await page.locator('.game-preview-bar').innerText()).includes('вариант Stockfish'), 'плашка просмотра варианта без подписи');
+  assert((await page.locator('.game-preview-bar').innerText()).includes(`ход 1 из`), 'плашка не показывает шаг варианта');
+  assert((await page.locator('.panel--games .status-text').innerText()).includes('Просмотр: вариант Stockfish'), 'статус не сообщает о просмотре варианта');
+  if ((await pvButtons.count()) > 1) {
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => (document.querySelector('.game-preview-bar')?.textContent ?? '').includes('ход 2 из'), null, { timeout: 3000 });
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => (document.querySelector('.game-preview-bar')?.textContent ?? '').includes('ход 1 из'), null, { timeout: 3000 });
+  }
+  await page.waitForFunction((prev) => { const v = document.querySelector('.eval-bar')?.getAttribute('data-white-win'); return v !== null && v !== undefined && v !== prev; }, evalBeforeTask, { timeout: 8000 });
+  await page.locator('.panel--games').getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
+  await page.locator('.game-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
+  assert((await page.locator('.panel--games .status-text').innerText()).includes('Верно!'), 'после возврата из варианта статус не вернулся');
+
+  // Вторая (последняя) задача: «Показать ответ» → экран «Все ошибки пройдены» → «Начать заново».
+  await page.locator('.panel--games').getByRole('button', { name: 'Следующая ошибка', exact: true }).click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('.panel--games .badge')).some((b) => b.textContent?.includes('Ошибка 2 из 2')), null, { timeout: 5000 });
+  const task2SideText = task2.color === 'black' ? 'Ход чёрных — найдите лучший ход.' : 'Ход белых — найдите лучший ход.';
+  await page.waitForFunction((text) => (document.querySelector('.panel--games .status-text')?.textContent ?? '') === text, task2SideText, { timeout: 5000 });
+  await page.locator('.panel--games').getByRole('button', { name: 'Показать ответ', exact: true }).click();
+  await page.waitForFunction((san) => (document.querySelector('.panel--games .status-text')?.textContent ?? '').includes(`Ответ: лучший ход — ${san}`), task2.bestSan, { timeout: 5000 });
+  assert((await page.locator('.game-analysis').innerText()).includes(task2.bestSan), 'после показа ответа нет разбора лучшего хода');
+  await page.locator('.panel--games').getByRole('button', { name: 'Следующая ошибка', exact: true }).click();
+  await page.locator('.panel--games .game-done-note').waitFor({ state: 'visible', timeout: 5000 });
+  assert((await page.locator('.panel--games .status-text').innerText()).includes('Все ошибки пройдены'), 'нет экрана «Все ошибки пройдены»');
+  await page.locator('.panel--games').getByRole('button', { name: 'Начать заново', exact: true }).click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('.panel--games .badge')).some((b) => b.textContent?.includes('Ошибка 1 из 2')), null, { timeout: 5000 });
+  log('тренировка ошибок: неверный ход и перезапуск, подсказка, верный ход, разбор, вариант Stockfish, «Показать ответ», «Все ошибки пройдены», «Начать заново»');
+
+  // Удаление партий через интерфейс.
+  await page.getByRole('tab', { name: 'Партии', exact: true }).click();
+  await page.locator('.game-card').first().waitFor({ state: 'visible', timeout: 5000 });
+  await page.locator('.game-card .game-card__delete').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.game-card').length === 1, null, { timeout: 5000 });
+  await page.locator('.game-card .game-card__delete').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.game-card').length === 0, null, { timeout: 5000 });
+  assert((await page.locator('.panel--games').innerText()).includes('Партий пока нет'), 'после удаления нет пустого состояния');
+  log('анализ партий: удаление партий работает; столбик оценки обновляется по позиции');
+
+  assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')} (HTTP: ${httpErrors.join(' | ')})`);
   log('E2E SMOKE: OK');
 } catch (error) {
   console.error('E2E SMOKE FAILED:', error.message);
-  if (pageErrors.length > 0) console.error('Ошибки страницы:', pageErrors.join(' | '));
+  if (pageErrors.length > 0) console.error('Ошибки страницы:', pageErrors.join(' | '), 'HTTP:', httpErrors.join(' | '));
   try {
     await page.screenshot({ path: 'e2e-failure.png', fullPage: false });
     console.error('Скриншот падения: frontend/e2e-failure.png');
