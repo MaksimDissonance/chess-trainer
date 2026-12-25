@@ -576,6 +576,32 @@ function TrainingView({ trainer }: GamesPanelProps) {
           {sourceBlock}
           <div className="game-continuation">
             <div className="field__label">Продолжение варианта</div>
+            {!contViewing &&
+              !continuation.finished &&
+              !continuation.thinking &&
+              !continuation.error && (
+                <div className="game-best-move">
+                  <span>
+                    Лучший ход {continuation.side === 'white' ? 'белых' : 'чёрных'}:
+                  </span>
+                  {continuation.best ? (
+                    <button
+                      type="button"
+                      className="move-link game-best-move__san"
+                      title={`Сыграть лучший ход ${continuation.best.bestSan}`}
+                      onClick={trainer.playBestContinuationMove}
+                    >
+                      {continuation.best.bestSan}
+                    </button>
+                  ) : continuation.bestError ? (
+                    <span className="game-best-move__error">{continuation.bestError}</span>
+                  ) : (
+                    <span className="game-best-move__loading">
+                      {continuation.bestLoading ? 'ищем…' : '…'}
+                    </span>
+                  )}
+                </div>
+              )}
             {contMoves.length > 0 ? (
               <SolutionLine
                 moves={contMoves}
@@ -588,6 +614,36 @@ function TrainingView({ trainer }: GamesPanelProps) {
                   ? 'Stockfish думает…'
                   : 'Сделайте ход — Stockfish ответит лучшим продолжением.'}
               </p>
+            )}
+            {continuation.grades.length > 0 && (
+              <div className="game-grades" aria-label="Проверка ваших ходов">
+                <div className="field__label">Ваши ходы</div>
+                <ul className="game-grades__list">
+                  {continuation.grades.map((grade) => (
+                    <li
+                      key={`${grade.stepIndex}-${grade.uci}`}
+                      className={`game-grade ${
+                        grade.isBest === true
+                          ? 'game-grade--best'
+                          : grade.isBest === false
+                            ? 'game-grade--worse'
+                            : 'game-grade--unknown'
+                      }`}
+                    >
+                      <span className="game-grade__san">{grade.san}</span>
+                      {grade.isBest === true ? (
+                        <span className="game-grade__note">лучший ход</span>
+                      ) : grade.isBest === false ? (
+                        <span className="game-grade__note">
+                          не лучший{grade.bestSan ? `, лучший — ${grade.bestSan}` : ''}
+                        </span>
+                      ) : (
+                        <span className="game-grade__note">лучший ход не проверен</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         </div>

@@ -26,6 +26,8 @@ import {
   gameHistoryLength,
   gameHistoryPosition,
   GAME_LIMITS,
+  gradeContinuationMove,
+  moveUci,
   restartGameAttempt,
   revealGameAttempt,
   startContinuationState,
@@ -141,6 +143,7 @@ export interface GamesTrainer {
   startContinuation: () => void;
   exitContinuation: () => void;
   previewContinuationMove: (moveIndex: number) => void;
+  playBestContinuationMove: () => void;
 
   preview: GamePvPreview | null;
   previewStep: number;
@@ -442,7 +445,35 @@ export function useGamesTrainer(): GamesTrainer {
     setTab('training');
   }
 
-  async function engineReply(engineFen: string, runId: number): Promise<void> {
+  async function requestBestForUser(fen: string, runId: number): Promise<void> {
+    if (runId !== continuationRunRef.current) return;
+    setContinuation((prev) =>
+      prev && prev.active ? { ...prev, bestLoading: true, bestError: null, best: null } : prev,
+    );
+    try {
+      const reply: EngineMove = await fetchEngineMove(fen, 300);
+      if (runId !== continuationRunRef.current) return;
+      setContinuation((prev) => {
+        if (!prev || !prev.active) return prev;
+        const live = prev.steps[prev.steps.length - 1];
+        if (!live || live.fen !== fen) return prev;
+        return { ...prev, best: reply, bestLoading: false, bestError: null };
+      });
+    } catch (err) {
+      if (runId !== continuationRunRef.current) return;
+      setContinuation((prev) =>
+        prev
+          ? {
+              ...prev,
+              bestLoading: false,
+              bestError: describeError(err, 'Не удалось получить лучший ход'),
+            }
+          : prev,
+      );
+    }
+  }
+
+  async function engineReply(engineFen: string, side: PlayerColor, runId: number): Promise<void> {
     try {
       const reply: EngineMove = await fetchEngineMove(engineFen, 300);
       if (runId !== continuationRunRef.current) return;
@@ -451,11 +482,15 @@ export function useGamesTrainer(): GamesTrainer {
         lastMove: [reply.bestUci.slice(0, 2), reply.bestUci.slice(2, 4)],
         san: reply.bestSan,
       };
+      const result = continuationResult(reply.fenAfter, side);
       setContinuation((prev) => {
         if (!prev || !prev.active) return prev;
         const next = appendContinuationStep(prev, step);
         return { ...next, thinking: false, error: null };
       });
+      if (!result.finished && continuationTurn(reply.fenAfter) === side) {
+        void requestBestForUser(reply.fenAfter, runId);
+      }
     } catch (err) {
       if (runId !== continuationRunRef.current) return;
       setContinuation((prev) =>
@@ -481,9 +516,12 @@ export function useGamesTrainer(): GamesTrainer {
     setContinuation(state);
     if (state.finished) return;
     const live = state.steps[state.steps.length - 1];
-    if (live && continuationTurn(live.fen) !== state.side) {
+    if (!live) return;
+    if (continuationTurn(live.fen) !== state.side) {
       setContinuation((prev) => (prev ? { ...prev, thinking: true } : prev));
-      void engineReply(live.fen, runId);
+      void engineReply(live.fen, state.side, runId);
+    } else {
+      void requestBestForUser(live.fen, runId);
     }
   }
 
@@ -501,6 +539,21 @@ export function useGamesTrainer(): GamesTrainer {
     const target = Math.max(1, Math.min(last, moveIndex + 1));
     setPreview(null);
     setReviewPinned(target >= last ? null : target);
+  }
+
+  function playBestContinuationMove(): void {
+    if (!continuation || !continuation.active || !continuation.best) return;
+    if (continuation.bestLoading || continuation.thinking || continuation.finished) return;
+    if (continuation.error !== null || reviewPinned !== null || preview !== null) return;
+    const live = continuation.steps[continuation.steps.length - 1];
+    if (!live || continuationTurn(live.fen) !== continuation.side) return;
+    const uci = continuation.best.bestUci;
+    if (uci.length < 4) return;
+    handleBoardMove(
+      uci.slice(0, 2),
+      uci.slice(2, 4),
+      uci.length > 4 ? (uci[4] as PromoPiece) : undefined,
+    );
   }
 
   function handleBoardMove(from: string, to: string, promotion?: PromoPiece): void {
@@ -528,14 +581,24 @@ export function useGamesTrainer(): GamesTrainer {
       const runId = continuationRunRef.current;
       const result = continuationResult(fenAfter, continuation.side);
       const step: SanLineStep = { fen: fenAfter, lastMove: [played.from, played.to], san: played.san };
+      const uci = moveUci({ from, to, ...(promotion ? { promotion } : {}) });
+      const stepIndex = continuation.steps.length;
       setContinuation((prev) => {
         if (!prev || !prev.active) return prev;
-        return { ...appendContinuationStep(prev, step), error: null };
+        const withStep = appendContinuationStep(prev, step);
+        const withGrade = gradeContinuationMove(
+          withStep,
+          stepIndex,
+          played.san,
+          uci,
+          result.finished && result.userWon === true,
+        );
+        return { ...withGrade, error: null, best: null, bestLoading: false, bestError: null };
       });
       setReviewPinned(null);
       if (!result.finished) {
         setContinuation((prev) => (prev ? { ...prev, thinking: true } : prev));
-        void engineReply(fenAfter, runId);
+        void engineReply(fenAfter, continuation.side, runId);
       }
       return;
     }
@@ -747,6 +810,7 @@ export function useGamesTrainer(): GamesTrainer {
     startContinuation,
     exitContinuation,
     previewContinuationMove,
+    playBestContinuationMove,
     preview,
     previewStep,
     previewActiveKey,

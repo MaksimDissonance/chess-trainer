@@ -13,6 +13,7 @@ import {
   gameHistoryLength,
   gameHistoryPosition,
   gameStatusText,
+  gradeContinuationMove,
   isMySide,
   restartGameAttempt,
   revealGameAttempt,
@@ -288,5 +289,32 @@ describe('продолжение варианта против Stockfish', () =>
     });
     expect(done.finished).toBe(true);
     expect(done.resultText).toBe('Ничья: пат.');
+  });
+
+  it('оценивает ходы пользователя по лучшему ходу Stockfish', () => {
+    const m = mistake();
+    const solved = applyGameMove(startGameAttempt(m), m, { from: 'e2', to: 'e4' }, fenAfter('e4'), 'e4');
+    const base = startContinuationState(m, solved);
+    const withBest = {
+      ...base,
+      best: { bestUci: 'e7e5', bestSan: 'e5', fenAfter: fenAfter('e4', 'e5') },
+    };
+    const afterBest = gradeContinuationMove(withBest, 2, 'e5', 'e7e5');
+    expect(afterBest.grades).toHaveLength(1);
+    expect(afterBest.grades[0]).toEqual({
+      stepIndex: 2,
+      san: 'e5',
+      uci: 'e7e5',
+      isBest: true,
+      bestSan: 'e5',
+      bestUci: 'e7e5',
+    });
+    const afterWorse = gradeContinuationMove(withBest, 2, 'd6', 'd7d6');
+    expect(afterWorse.grades[0].isBest).toBe(false);
+    expect(afterWorse.grades[0].bestSan).toBe('e5');
+    const unknown = gradeContinuationMove(base, 2, 'e5', 'e7e5');
+    expect(unknown.grades[0].isBest).toBeNull();
+    const mating = gradeContinuationMove(base, 4, 'Qh4#', 'd8h4', true);
+    expect(mating.grades[0].isBest).toBe(true);
   });
 });

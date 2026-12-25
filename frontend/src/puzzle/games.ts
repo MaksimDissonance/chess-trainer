@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import type {
+  EngineMove,
   GameAnalysisSettings,
   GameClassification,
   GameMistake,
@@ -218,6 +219,17 @@ export interface ContinuationResult {
   userWon: boolean | null;
 }
 
+export interface ContinuationGrade {
+  /** Индекс шага продолжения (1 — первый ход после стартовой позиции). */
+  stepIndex: number;
+  san: string;
+  uci: string;
+  /** Совпал ли ход с лучшим ходом Stockfish; null — лучший ход ещё не был известен. */
+  isBest: boolean | null;
+  bestSan: string | null;
+  bestUci: string | null;
+}
+
 export interface ContinuationState {
   active: boolean;
   side: PlayerColor;
@@ -228,6 +240,12 @@ export interface ContinuationState {
   resultText: string | null;
   finished: boolean;
   userWon: boolean | null;
+  /** Лучший ход Stockfish для текущей позиции пользователя (подсказка/проверка). */
+  best: EngineMove | null;
+  bestLoading: boolean;
+  bestError: string | null;
+  /** Оценка ходов пользователя: лучший ход или нет. */
+  grades: ContinuationGrade[];
 }
 
 export function continuationTurn(fen: string): PlayerColor {
@@ -273,7 +291,32 @@ export function startContinuationState(
     resultText: result.text,
     finished: result.finished,
     userWon: result.userWon,
+    best: null,
+    bestLoading: false,
+    bestError: null,
+    grades: [],
   };
+}
+
+/** Оценивает ход пользователя в продолжении по лучшему ходу Stockfish. */
+export function gradeContinuationMove(
+  state: ContinuationState,
+  stepIndex: number,
+  san: string,
+  uci: string,
+  winningFinish = false,
+): ContinuationState {
+  const best = state.best;
+  const isBest = winningFinish ? true : best ? uci === best.bestUci : null;
+  const grade: ContinuationGrade = {
+    stepIndex,
+    san,
+    uci,
+    isBest,
+    bestSan: best?.bestSan ?? null,
+    bestUci: best?.bestUci ?? null,
+  };
+  return { ...state, grades: [...state.grades, grade] };
 }
 
 /** Добавляет ход (игрока или Stockfish) в продолжение и пересчитывает итог. */

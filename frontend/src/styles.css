@@ -201,31 +201,37 @@ button {
   flex: 0 0 auto;
   align-items: stretch;
   gap: 12px;
-  width: calc(var(--board-size) + 28px);
+  width: calc(var(--board-size) + 36px);
   max-width: 100%;
 }
 
-/* Столбик оценки как на chess.com: узкая полоса слева от доски и число над ней. */
+/* Столбик оценки как на chess.com: узкая полоса слева от доски, число — прямо в столбике. */
 .eval-bar {
   position: relative;
   display: flex;
-  flex: 0 0 16px;
+  flex: 0 0 24px;
   flex-direction: column;
-  width: 16px;
+  width: 24px;
   min-height: 0;
 }
 
 .eval-bar__score {
   position: absolute;
-  top: -17px;
-  left: 0;
-  color: #c9c7c4;
-  font-family: inherit;
-  font-size: 12px;
+  top: 5px;
+  left: 50%;
+  z-index: 1;
+  color: #f4f2ee;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: 800;
   line-height: 1;
-  text-align: left;
+  text-align: center;
+  text-shadow:
+    0 0 3px rgba(0, 0, 0, 0.95),
+    0 0 1px #000,
+    0 0 1px #000;
+  transform: translateX(-50%);
   white-space: nowrap;
 }
 
@@ -2128,6 +2134,74 @@ button {
   line-height: 1.4;
 }
 
+.game-best-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.game-best-move__san {
+  font-size: 13px;
+}
+
+.game-best-move__loading {
+  color: var(--muted);
+}
+
+.game-best-move__error {
+  color: var(--danger-text);
+  font-size: 12px;
+}
+
+.game-grades {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.game-grades__list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.game-grade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.game-grade__san {
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-weight: 800;
+}
+
+.game-grade--best .game-grade__note {
+  color: #b5e87a;
+  font-weight: 700;
+}
+
+.game-grade--worse .game-grade__note {
+  color: var(--danger-text);
+  font-weight: 700;
+}
+
+.game-grade--unknown .game-grade__note {
+  color: var(--muted);
+}
+
 .game-analysis__row {
   display: flex;
   flex-wrap: wrap;
@@ -2187,7 +2261,7 @@ button {
   }
 
   .board-column {
-    width: calc(min(92vw, 680px) + 24px);
+    width: calc(min(92vw, 680px) + 30px);
     gap: 10px;
   }
 
@@ -2197,13 +2271,13 @@ button {
   }
 
   .eval-bar {
-    flex-basis: 14px;
-    width: 14px;
+    flex-basis: 20px;
+    width: 20px;
   }
 
   .eval-bar__score {
-    top: -16px;
-    font-size: 11px;
+    top: 4px;
+    font-size: 9px;
   }
 
   .panel {
