@@ -5,6 +5,7 @@ data/*.sqlite-*
 data/*.db
 data/*.db-*
 data/explorer_cache/
+data/stockfish/
 data/lichess_token.txt
 
 # Python
