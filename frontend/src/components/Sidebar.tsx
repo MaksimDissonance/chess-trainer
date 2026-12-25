@@ -49,13 +49,6 @@ export function Sidebar({ mode, onSelectMode }: SidebarProps) {
           </span>
           Анализ партий
         </button>
-        <button type="button" className="sidebar__item" disabled>
-          <span className="sidebar__item-icon" aria-hidden="true">
-            🤖
-          </span>
-          Игра с ботом
-          <span className="sidebar__badge">скоро</span>
-        </button>
         <button
           type="button"
           className={`sidebar__item${mode === 'settings' ? ' sidebar__item--active' : ''}`}
