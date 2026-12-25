@@ -18,6 +18,16 @@ from .config import (
     validate_rating_range,
 )
 from .db import PuzzleDBError, connect, default_db_path
+from .evaluation import validate_settings
+from .game_analysis import GameAnalysisManager
+from .game_db import connect_games, default_games_db_path
+from .game_service import (
+    delete_game as delete_game_row,
+    get_game as get_game_row,
+    get_mistakes as get_game_mistakes,
+    import_pgn as import_games_pgn,
+    list_games as list_game_rows,
+)
 from .openings import OPENING_BY_ID, OPENINGS, get_situation
 from .puzzle_service import (
     build_opening_puzzle,
@@ -32,6 +42,18 @@ from .puzzle_service import (
 from .schemas import (
     AnyMotifOut,
     DifficultyOut,
+    EngineStatusOut,
+    EvalOut,
+    GameAnalyzeIn,
+    GameAnalysisOut,
+    GameCountsOut,
+    GameDeletedOut,
+    GameImportIn,
+    GameMistakeOut,
+    GameMistakesOut,
+    GameSummaryOut,
+    GamesImportOut,
+    GamesListOut,
     HealthOut,
     MetaOut,
     MotifOut,
@@ -40,8 +62,15 @@ from .schemas import (
     OpeningsOut,
     PuzzleOut,
     SituationOut,
+    SkippedGameOut,
     TheoryInfoOut,
     TheoryNodeOut,
+)
+from .stockfish_engine import (
+    EngineUnavailableError,
+    GameBusyError,
+    InvalidFenError,
+    LiveEvaluator,
 )
 from .theory_service import (
     BookDBError,
@@ -103,10 +132,23 @@ def _validate_book_path(path: str) -> str:
     return normalized
 
 
-def create_app(db_path: Path | None = None, book_path: Path | None = None) -> FastAPI:
+def create_app(
+    db_path: Path | None = None,
+    book_path: Path | None = None,
+    games_db_path: Path | None = None,
+    game_manager: GameAnalysisManager | None = None,
+    live_evaluator: LiveEvaluator | None = None,
+) -> FastAPI:
     application = FastAPI(title="Шахматный тренер API")
     application.state.db_path = db_path or default_db_path()
     application.state.book_path = book_path or default_book_path()
+    application.state.games_db_path = (
+        Path(games_db_path) if games_db_path is not None else default_games_db_path()
+    )
+    application.state.game_manager = game_manager or GameAnalysisManager(
+        application.state.games_db_path
+    )
+    application.state.live_evaluator = live_evaluator or LiveEvaluator()
 
     def open_db():
         try:
@@ -119,6 +161,21 @@ def create_app(db_path: Path | None = None, book_path: Path | None = None) -> Fa
             return connect_book(application.state.book_path)
         except BookDBError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    def open_games():
+        try:
+            return connect_games(application.state.games_db_path)
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"База партий повреждена или недоступна ({exc}).",
+            ) from exc
+
+    def games_unavailable(exc: sqlite3.Error) -> HTTPException:
+        return HTTPException(
+            status_code=503,
+            detail=f"База партий повреждена или недоступна ({exc}).",
+        )
 
     def book_unavailable(exc: sqlite3.Error) -> HTTPException:
         return HTTPException(
@@ -286,6 +343,130 @@ def create_app(db_path: Path | None = None, book_path: Path | None = None) -> Fa
                 return node
         except sqlite3.Error as exc:
             raise book_unavailable(exc) from exc
+
+    # ---------- Анализ партий и live-оценка ----------
+
+    def engine_out() -> EngineStatusOut:
+        status = application.state.game_manager.engine_status()
+        return EngineStatusOut(available=status.available, path=status.path, error=status.error)
+
+    @application.get("/api/games/engine", response_model=EngineStatusOut)
+    def games_engine() -> EngineStatusOut:
+        return engine_out()
+
+    @application.get("/api/games", response_model=GamesListOut)
+    def games_list() -> GamesListOut:
+        con = open_games()
+        try:
+            with closing(con):
+                games = list_game_rows(con)
+        except sqlite3.Error as exc:
+            raise games_unavailable(exc) from exc
+        return GamesListOut(engine=engine_out(), games=games)
+
+    @application.post("/api/games/import", response_model=GamesImportOut)
+    def games_import(payload: GameImportIn) -> GamesImportOut:
+        con = open_games()
+        try:
+            with closing(con):
+                ids, skipped, duplicates = import_games_pgn(con, payload.pgn)
+                imported = []
+                for game_id in ids:
+                    summary = get_game_row(con, game_id)
+                    if summary is not None:
+                        imported.append(summary)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise games_unavailable(exc) from exc
+        if not ids and duplicates == 0 and skipped:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Не удалось разобрать PGN: {skipped[0].reason}",
+            )
+        return GamesImportOut(
+            imported=imported,
+            skipped=[SkippedGameOut(index=item.index, reason=item.reason) for item in skipped],
+            duplicates=duplicates,
+        )
+
+    @application.delete("/api/games/{game_id}", response_model=GameDeletedOut)
+    def games_delete(game_id: int) -> GameDeletedOut:
+        if application.state.game_manager.is_active(game_id):
+            raise HTTPException(
+                status_code=409, detail="Нельзя удалить партию, пока идёт её анализ"
+            )
+        con = open_games()
+        try:
+            with closing(con):
+                deleted = delete_game_row(con, game_id)
+        except sqlite3.Error as exc:
+            raise games_unavailable(exc) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Партия не найдена")
+        return GameDeletedOut(deleted=True)
+
+    @application.post("/api/games/{game_id}/analyze", response_model=GameSummaryOut)
+    def games_analyze(game_id: int, payload: GameAnalyzeIn) -> GameSummaryOut:
+        try:
+            settings = validate_settings(
+                payload.side,
+                payload.inaccuracy,
+                payload.mistake,
+                payload.blunder,
+                payload.movetime_ms,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        con = open_games()
+        try:
+            with closing(con):
+                existing = get_game_row(con, game_id)
+        except sqlite3.Error as exc:
+            raise games_unavailable(exc) from exc
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Партия не найдена")
+        try:
+            application.state.game_manager.start_analysis(game_id, settings)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="Партия не найдена") from exc
+        except GameBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EngineUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        con = open_games()
+        try:
+            with closing(con):
+                summary = get_game_row(con, game_id) or existing
+        except sqlite3.Error:
+            summary = existing
+        return summary
+
+    @application.get("/api/games/{game_id}/mistakes", response_model=GameMistakesOut)
+    def games_mistakes(game_id: int) -> GameMistakesOut:
+        con = open_games()
+        try:
+            with closing(con):
+                if get_game_row(con, game_id) is None:
+                    raise HTTPException(status_code=404, detail="Партия не найдена")
+                mistakes = get_game_mistakes(con, game_id)
+        except HTTPException:
+            raise
+        except sqlite3.Error as exc:
+            raise games_unavailable(exc) from exc
+        return GameMistakesOut(game_id=game_id, mistakes=mistakes)
+
+    @application.get("/api/eval", response_model=EvalOut)
+    def eval_position(fen: str = "") -> EvalOut:
+        if not fen.strip():
+            raise HTTPException(status_code=422, detail="Не указан FEN позиции")
+        try:
+            score = application.state.live_evaluator.evaluate(fen)
+        except InvalidFenError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except EngineUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return EvalOut(fen=fen, cp=score.cp, mate=score.mate, win=score.win)
 
     return application
 

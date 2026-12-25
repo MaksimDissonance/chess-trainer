@@ -134,3 +134,117 @@ class TheoryNodeOut(ApiModel):
     total_games: int
     opening_name: str | None
     moves: list[TheoryMoveOut]
+
+
+# ---------- Анализ партий и live-оценка ----------
+
+
+class EngineStatusOut(ApiModel):
+    available: bool
+    path: str | None = None
+    error: str | None = None
+
+
+class EvalOut(ApiModel):
+    fen: str
+    cp: int | None = None
+    mate: int | None = None
+    win: float
+
+
+class GameCountsOut(ApiModel):
+    inaccuracy: int = 0
+    mistake: int = 0
+    blunder: int = 0
+
+
+class GameAnalysisOut(ApiModel):
+    status: str
+    progress: int
+    total: int
+    side: str
+    inaccuracy: float
+    mistake: float
+    blunder: float
+    movetime_ms: int
+    analyzed_at: str | None = None
+    error: str | None = None
+    counts: GameCountsOut
+
+
+class GameSummaryOut(ApiModel):
+    id: int
+    white: str
+    black: str
+    white_elo: int | None = None
+    black_elo: int | None = None
+    result: str
+    event: str | None = None
+    site: str | None = None
+    date: str | None = None
+    eco: str | None = None
+    opening: str | None = None
+    moves_count: int
+    imported_at: str
+    analysis: GameAnalysisOut | None = None
+
+
+class GamesListOut(ApiModel):
+    engine: EngineStatusOut
+    games: list[GameSummaryOut]
+
+
+class GameImportIn(ApiModel):
+    pgn: str
+
+
+class SkippedGameOut(ApiModel):
+    index: int
+    reason: str
+
+
+class GamesImportOut(ApiModel):
+    imported: list[GameSummaryOut]
+    skipped: list[SkippedGameOut]
+    duplicates: int
+
+
+class GameAnalyzeIn(ApiModel):
+    side: str = "both"
+    inaccuracy: float = 10.0
+    mistake: float = 20.0
+    blunder: float = 30.0
+    movetime_ms: int = 500
+
+
+class GameMistakeOut(ApiModel):
+    id: int
+    game_id: int
+    ply: int
+    move_number: int
+    color: str
+    played_uci: str
+    played_san: str
+    best_uci: str
+    best_san: str
+    accepted_ucis: list[str]
+    fen: str
+    eval_before_cp: int | None = None
+    eval_before_mate: int | None = None
+    eval_after_cp: int | None = None
+    eval_after_mate: int | None = None
+    win_before: float
+    win_after: float
+    loss: float
+    classification: str
+    pv_san: list[str]
+    hint_text: str
+
+
+class GameMistakesOut(ApiModel):
+    game_id: int
+    mistakes: list[GameMistakeOut]
+
+
+class GameDeletedOut(ApiModel):
+    deleted: bool
