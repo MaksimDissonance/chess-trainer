@@ -217,3 +217,165 @@ export async function fetchTheoryNode(opening: string, path: string[]): Promise<
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as TheoryNode;
 }
+
+// ---------- Анализ партий и live-оценка ----------
+
+export interface EngineStatus {
+  available: boolean;
+  path: string | null;
+  error: string | null;
+}
+
+export interface EvalScore {
+  fen: string;
+  cp: number | null;
+  mate: number | null;
+  win: number;
+}
+
+export type GameClassification = 'inaccuracy' | 'mistake' | 'blunder';
+export type GameSide = 'both' | 'white' | 'black';
+export type GameAnalysisStatus = 'queued' | 'analyzing' | 'done' | 'error';
+
+export interface GameCounts {
+  inaccuracy: number;
+  mistake: number;
+  blunder: number;
+}
+
+export interface GameAnalysis {
+  status: GameAnalysisStatus;
+  progress: number;
+  total: number;
+  side: GameSide;
+  inaccuracy: number;
+  mistake: number;
+  blunder: number;
+  movetimeMs: number;
+  analyzedAt: string | null;
+  error: string | null;
+  counts: GameCounts;
+}
+
+export interface GameSummary {
+  id: number;
+  white: string;
+  black: string;
+  whiteElo: number | null;
+  blackElo: number | null;
+  result: string;
+  event: string | null;
+  site: string | null;
+  date: string | null;
+  eco: string | null;
+  opening: string | null;
+  movesCount: number;
+  importedAt: string;
+  analysis: GameAnalysis | null;
+}
+
+export interface GamesList {
+  engine: EngineStatus;
+  games: GameSummary[];
+}
+
+export interface SkippedGame {
+  index: number;
+  reason: string;
+}
+
+export interface ImportGamesResult {
+  imported: GameSummary[];
+  skipped: SkippedGame[];
+  duplicates: number;
+}
+
+export interface GameAnalysisSettings {
+  side: GameSide;
+  inaccuracy: number;
+  mistake: number;
+  blunder: number;
+  movetimeMs: number;
+}
+
+export interface GameMistake {
+  id: number;
+  gameId: number;
+  ply: number;
+  moveNumber: number;
+  color: PlayerColor;
+  playedUci: string;
+  playedSan: string;
+  bestUci: string;
+  bestSan: string;
+  acceptedUcis: string[];
+  fen: string;
+  evalBeforeCp: number | null;
+  evalBeforeMate: number | null;
+  evalAfterCp: number | null;
+  evalAfterMate: number | null;
+  winBefore: number;
+  winAfter: number;
+  loss: number;
+  classification: GameClassification;
+  pvSan: string[];
+  hintText: string;
+}
+
+export interface GameMistakesResponse {
+  gameId: number;
+  mistakes: GameMistake[];
+}
+
+export async function fetchEval(fen: string, signal?: AbortSignal): Promise<EvalScore> {
+  const query = new URLSearchParams({ fen });
+  const response = await fetch(`/api/eval?${query.toString()}`, { signal });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as EvalScore;
+}
+
+export async function fetchGames(): Promise<GamesList> {
+  const response = await fetch('/api/games');
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as GamesList;
+}
+
+export async function fetchEngineStatus(): Promise<EngineStatus> {
+  const response = await fetch('/api/games/engine');
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as EngineStatus;
+}
+
+export async function importGames(pgn: string): Promise<ImportGamesResult> {
+  const response = await fetch('/api/games/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pgn }),
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as ImportGamesResult;
+}
+
+export async function deleteGame(id: number): Promise<void> {
+  const response = await fetch(`/api/games/${id}`, { method: 'DELETE' });
+  if (!response.ok) throw await errorFrom(response);
+}
+
+export async function analyzeGame(
+  id: number,
+  settings: GameAnalysisSettings,
+): Promise<GameSummary> {
+  const response = await fetch(`/api/games/${id}/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as GameSummary;
+}
+
+export async function fetchGameMistakes(id: number): Promise<GameMistakesResponse> {
+  const response = await fetch(`/api/games/${id}/mistakes`);
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as GameMistakesResponse;
+}

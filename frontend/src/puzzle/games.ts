@@ -1,0 +1,211 @@
+import { Chess } from 'chess.js';
+import type {
+  GameAnalysisSettings,
+  GameClassification,
+  GameMistake,
+  GameSummary,
+  PlayerColor,
+} from '../api';
+import { sanLineSteps, type SanLineStep } from './theory';
+import type { PromoPiece } from './session';
+
+export const DEFAULT_GAME_SETTINGS: GameAnalysisSettings = {
+  side: 'both',
+  inaccuracy: 10,
+  mistake: 20,
+  blunder: 30,
+  movetimeMs: 500,
+};
+
+export const GAME_LIMITS = {
+  minThreshold: 1,
+  maxThreshold: 100,
+  minMovetimeMs: 100,
+  maxMovetimeMs: 5000,
+};
+
+export function classificationLabel(classification: GameClassification): string {
+  switch (classification) {
+    case 'blunder':
+      return 'Зевок';
+    case 'mistake':
+      return 'Ошибка';
+    case 'inaccuracy':
+      return 'Неточность';
+  }
+}
+
+export function classificationTone(classification: GameClassification): 'blunder' | 'mistake' | 'inaccuracy' {
+  return classification;
+}
+
+/** Совпадает ли сторона партии с ником пользователя (без учёта регистра и пробелов по краям). */
+export function isMySide(
+  game: Pick<GameSummary, 'white' | 'black'>,
+  color: PlayerColor,
+  nickname: string,
+): boolean {
+  const needle = nickname.trim().toLowerCase();
+  if (!needle) return false;
+  const name = (color === 'white' ? game.white : game.black).trim().toLowerCase();
+  return name === needle;
+}
+
+export interface GamePvPreview {
+  title: string;
+  steps: SanLineStep[];
+  keys: (string | null)[];
+  step: number;
+}
+
+/** Шаги варианта Stockfish от позиции ошибки (шаг 0 — позиция ошибки). */
+export function buildPvPreview(mistake: GameMistake, moveIndex: number): GamePvPreview | null {
+  const steps = sanLineSteps(mistake.fen, mistake.pvSan);
+  if (steps.length < 2) return null;
+  const step = Math.max(1, Math.min(steps.length - 1, moveIndex + 1));
+  const keys: (string | null)[] = [
+    null,
+    ...mistake.pvSan.slice(0, steps.length - 1).map((_, index) => `pv-${index}`),
+  ];
+  return { title: 'Вариант Stockfish', steps, keys, step };
+}
+
+export type GameAttemptPhase = 'player' | 'wrong' | 'solved' | 'revealed';
+
+export interface GameAttemptState {
+  phase: GameAttemptPhase;
+  fen: string;
+  lastMove: [string, string] | null;
+  wrongSquares: [string, string] | null;
+  playedUci: string | null;
+  playedSan: string | null;
+  accepted: boolean;
+}
+
+export interface UiGameMove {
+  from: string;
+  to: string;
+  promotion?: PromoPiece;
+}
+
+export function moveUci(move: UiGameMove): string {
+  return `${move.from}${move.to}${move.promotion ?? ''}`;
+}
+
+export function startGameAttempt(mistake: GameMistake): GameAttemptState {
+  return {
+    phase: 'player',
+    fen: mistake.fen,
+    lastMove: null,
+    wrongSquares: null,
+    playedUci: null,
+    playedSan: null,
+    accepted: false,
+  };
+}
+
+export function applyGameMove(
+  state: GameAttemptState,
+  mistake: GameMistake,
+  move: UiGameMove,
+  fenAfter: string,
+  san: string,
+): GameAttemptState {
+  if (state.phase !== 'player') return state;
+  const uci = moveUci(move);
+  if (mistake.acceptedUcis.includes(uci)) {
+    return {
+      phase: 'solved',
+      fen: fenAfter,
+      lastMove: [move.from, move.to],
+      wrongSquares: null,
+      playedUci: uci,
+      playedSan: san,
+      accepted: true,
+    };
+  }
+  return {
+    phase: 'wrong',
+    fen: fenAfter,
+    lastMove: null,
+    wrongSquares: [move.from, move.to],
+    playedUci: uci,
+    playedSan: san,
+    accepted: false,
+  };
+}
+
+export function restartGameAttempt(mistake: GameMistake): GameAttemptState {
+  return startGameAttempt(mistake);
+}
+
+function parseUciMove(uci: string): { from: string; to: string; promotion?: PromoPiece } {
+  return {
+    from: uci.slice(0, 2),
+    to: uci.slice(2, 4),
+    ...(uci.length > 4 ? { promotion: uci[4] as PromoPiece } : {}),
+  };
+}
+
+export function revealGameAttempt(mistake: GameMistake): GameAttemptState {
+  const chess = new Chess(mistake.fen);
+  try {
+    const move = parseUciMove(mistake.bestUci);
+    const played = chess.move(move);
+    return {
+      phase: 'revealed',
+      fen: chess.fen(),
+      lastMove: [played.from, played.to],
+      wrongSquares: null,
+      playedUci: mistake.bestUci,
+      playedSan: mistake.bestSan,
+      accepted: true,
+    };
+  } catch {
+    return { ...startGameAttempt(mistake), phase: 'revealed' };
+  }
+}
+
+/** Длина истории попытки: 0 — до хода, 1 — после сыгранного/показанного хода. */
+export function gameHistoryLength(state: GameAttemptState): number {
+  return state.phase === 'player' ? 0 : 1;
+}
+
+export interface GameHistoryView {
+  fen: string;
+  lastMove: [string, string] | null;
+  wrongSquares: [string, string] | null;
+}
+
+export function gameHistoryPosition(
+  mistake: GameMistake,
+  state: GameAttemptState,
+  index: number,
+): GameHistoryView {
+  const total = gameHistoryLength(state);
+  const k = Math.max(0, Math.min(total, index));
+  if (k <= 0 || total === 0) {
+    return { fen: mistake.fen, lastMove: null, wrongSquares: null };
+  }
+  return {
+    fen: state.fen,
+    lastMove: state.lastMove,
+    wrongSquares: state.phase === 'wrong' ? state.wrongSquares : null,
+  };
+}
+
+export function gameStatusText(state: GameAttemptState, mistake: GameMistake): string {
+  const side = mistake.color === 'white' ? 'белых' : 'чёрных';
+  switch (state.phase) {
+    case 'player':
+      return `Ход ${side} — найдите лучший ход.`;
+    case 'wrong':
+      return 'Неверно — перезапустите задачу, чтобы попробовать ещё.';
+    case 'solved':
+      return state.playedUci && state.playedUci !== mistake.bestUci
+        ? `Верно! Ход входит в число лучших; главный — ${mistake.bestSan}.`
+        : `Верно! Лучший ход — ${mistake.bestSan}.`;
+    case 'revealed':
+      return `Ответ: лучший ход — ${mistake.bestSan}.`;
+  }
+}
