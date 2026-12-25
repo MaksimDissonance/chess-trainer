@@ -2,6 +2,7 @@ import type { TheoryInfo } from '../api';
 import { formatShare, sanSequence } from '../puzzle/theory';
 import type { TheoryMode } from '../puzzle/theoryPrefs';
 import type { TheoryTrainer } from '../puzzle/useTheoryTrainer';
+import { ReviewNav, SolutionLine } from './SolutionLine';
 
 interface TheoryPanelProps {
   trainer: TheoryTrainer;
@@ -31,7 +32,7 @@ function statusView(trainer: TheoryTrainer): { tone: string; title: string } {
         title: run.mode === 'lines' ? 'Соперник отвечает по линии…' : 'Соперник отвечает по книге…',
       };
     case 'wrong':
-      return { tone: 'wrong', title: 'Неверно — попробуйте ещё.' };
+      return { tone: 'wrong', title: 'Неверно — перезапустите задачу, чтобы попробовать ещё.' };
     case 'done':
       return {
         tone: 'solved',
@@ -123,24 +124,40 @@ function LinePicker({ trainer }: TheoryPanelProps) {
 }
 
 function HintBlock({ trainer }: TheoryPanelProps) {
-  const { run, line } = trainer;
-  if (run.phase !== 'our-turn') return null;
+  const { run, line, movePreview, viewingHistory, previewActiveKey } = trainer;
+  if (run.phase !== 'our-turn' || viewingHistory) return null;
   if (!run.hintOpen) {
     return <p className="theory-hint-closed">Подсказка скрыта — вспомните ход по теории сами.</p>;
   }
   if (run.mode === 'lines') {
     if (!line) return null;
     const expectedSan = line.san[run.step] ?? '';
+    const expectedUci = line.moves[run.step];
+    const active = Boolean(expectedUci) && previewActiveKey === `hint-${expectedUci}`;
     return (
       <div className="theory-hint" aria-label="Подсказка по теории">
         <div className="theory-hint__title">Ход по линии</div>
         <div className="theory-hint__best">
-          <span className="theory-hint__san">{expectedSan}</span>
+          <span className="theory-hint__san">
+            <button
+              type="button"
+              className={`move-link${active ? ' move-link--active' : ''}`}
+              title={`Показать на доске позицию после хода ${expectedSan}`}
+              aria-pressed={active}
+              onClick={() => expectedUci && trainer.previewHintMove(expectedUci)}
+            >
+              {expectedSan}
+            </button>
+          </span>
           <span className="theory-hint__tag theory-hint__tag--best">
             ход {run.step + 1} из {line.moves.length}
           </span>
         </div>
-        <p className="theory-hint__note">Сыграйте этот ход — соперник ответит по линии сам.</p>
+        <p className="theory-hint__note">
+          {movePreview
+            ? 'Стрелки ←/→ листают позиции просмотра; «Вернуться к теории» — назад к заданию.'
+            : 'Сыграйте этот ход — соперник ответит по линии сам. Нажмите на ход, чтобы посмотреть позицию после него.'}
+        </p>
       </div>
     );
   }
@@ -150,28 +167,43 @@ function HintBlock({ trainer }: TheoryPanelProps) {
     <div className="theory-hint" aria-label="Подсказка по теории">
       <div className="theory-hint__title">Ходы по теории</div>
       <ul className="theory-hint__moves">
-        {moves.map((move) => (
-          <li
-            key={move.uci}
-            className={`theory-hint__move${move.isBest ? ' theory-hint__move--best' : ''}`}
-          >
-            <span className="theory-hint__san">{move.san}</span>
-            <span
-              className={`theory-hint__tag${move.isBest ? ' theory-hint__tag--best' : ''}`}
+        {moves.map((move) => {
+          const active = previewActiveKey === `hint-${move.uci}`;
+          return (
+            <li
+              key={move.uci}
+              className={`theory-hint__move${move.isBest ? ' theory-hint__move--best' : ''}`}
             >
-              {move.isBest ? 'лучший ход' : 'также по теории'}
-            </span>
-            <span
-              className="theory-hint__share"
-              title={`${move.games.toLocaleString('ru-RU')} партий`}
-            >
-              {formatShare(move.frequency)} партий
-            </span>
-          </li>
-        ))}
+              <span className="theory-hint__san">
+                <button
+                  type="button"
+                  className={`move-link${active ? ' move-link--active' : ''}`}
+                  title={`Показать на доске позицию после хода ${move.san}`}
+                  aria-pressed={active}
+                  onClick={() => trainer.previewHintMove(move.uci)}
+                >
+                  {move.san}
+                </button>
+              </span>
+              <span
+                className={`theory-hint__tag${move.isBest ? ' theory-hint__tag--best' : ''}`}
+              >
+                {move.isBest ? 'лучший ход' : 'также по теории'}
+              </span>
+              <span
+                className="theory-hint__share"
+                title={`${move.games.toLocaleString('ru-RU')} партий`}
+              >
+                {formatShare(move.frequency)} партий
+              </span>
+            </li>
+          );
+        })}
       </ul>
       <p className="theory-hint__note">
-        Засчитывается любой из этих ходов; главный — самый популярный у сильных игроков.
+        {movePreview
+          ? 'Стрелки ←/→ листают позиции просмотра; «Вернуться к теории» — назад к заданию.'
+          : 'Засчитывается любой из этих ходов; главный — самый популярный у сильных игроков. Нажмите на ход, чтобы посмотреть позицию после него.'}
       </p>
     </div>
   );
@@ -208,7 +240,26 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
     );
   }
 
-  const status = statusView(trainer);
+  const preview = trainer.movePreview;
+  const previewTotal = preview ? preview.steps.length - 1 : 0;
+  const previewStep = preview ? Math.min(Math.max(0, preview.step), previewTotal) : 0;
+  const previewSan = preview ? (preview.steps[previewStep]?.san ?? null) : null;
+  const historyTotal = trainer.historyTotal;
+  const reviewCurrent = Math.max(0, Math.min(historyTotal, trainer.reviewStep));
+  const baseStatus = statusView(trainer);
+  const status = preview
+    ? {
+        tone: 'idle',
+        title: previewSan
+          ? `Просмотр: ${preview.title} — ход ${previewStep} из ${previewTotal} (${previewSan}).`
+          : `Просмотр: ${preview.title} — позиция до первого хода.`,
+      }
+    : trainer.viewingHistory
+      ? {
+          tone: 'idle',
+          title: `Просмотр: ход ${reviewCurrent} из ${historyTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
+        }
+      : baseStatus;
   const isOurTurn = run.phase === 'our-turn';
   const isDone = run.phase === 'done';
   const isError = run.phase === 'error';
@@ -216,6 +267,12 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
   const modeBadge = run.mode === 'lines' ? 'Линия' : 'Соперник';
   const sideLabel = `За ${ourColor === 'black' ? 'чёрных' : 'белых'}`;
   const lineIndex = line ? opening.lines.findIndex((item) => item.id === line.id) : -1;
+  const mainLineSans = (opening.mainLineSan ?? '').trim().split(/\s+/).filter(Boolean);
+  const playedPreview = preview?.kind === 'played' ? preview : null;
+  const showReviewNav = historyTotal > 0 && run.phase !== 'loading' && run.phase !== 'error';
+  const showNav = Boolean(preview) || showReviewNav;
+  const navCanPrev = preview ? previewStep > 0 : reviewCurrent > 0;
+  const navCanNext = preview ? previewStep < previewTotal : reviewCurrent < historyTotal;
 
   return (
     <section className="panel panel--theory" aria-label="Теория дебютов">
@@ -228,6 +285,20 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
       {isError && run.loadError && (
         <div className="error-box" role="alert">
           <span>{run.loadError}</span>
+        </div>
+      )}
+
+      {preview && (
+        <div className="theory-preview-bar" role="status">
+          <span>
+            На доске: {preview.title}
+            {previewSan
+              ? `, ход ${previewStep} из ${previewTotal} (${previewSan})`
+              : ', позиция до первого хода'}
+          </span>
+          <button type="button" className="link-btn" onClick={trainer.closePreview}>
+            Вернуться к теории
+          </button>
         </div>
       )}
 
@@ -246,12 +317,29 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
           <span className="badge">{sideLabel}</span>
         </div>
         <div className="status-text">{status.title}</div>
-        {run.mode === 'lines' && run.lineTitle && !isDone && (
+        {run.mode === 'lines' && run.lineTitle && !isDone && !preview && !trainer.viewingHistory && (
           <div className="theory-line-title">{run.lineTitle}</div>
         )}
-        {run.notice && <div className="theory-notice">{run.notice}</div>}
+        {run.notice && !preview && !trainer.viewingHistory && (
+          <div className="theory-notice">
+            Ход по теории, но главный —{' '}
+            <button
+              type="button"
+              className="move-link"
+              title={`Показать на доске позицию после главного хода ${run.notice.best.san}`}
+              onClick={trainer.previewNoticeBest}
+            >
+              {run.notice.best.san}
+            </button>{' '}
+            ({formatShare(run.notice.best.frequency)} партий).
+          </div>
+        )}
         {isDone && playedSan.length > 0 && (
-          <div className="solution-line">{playedSan.join(' ')}</div>
+          <SolutionLine
+            moves={playedSan}
+            activePly={playedPreview ? previewStep : 0}
+            onSelect={trainer.previewPlayedMove}
+          />
         )}
         {isDone && (
           <div className="theory-done-note">
@@ -284,6 +372,18 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
               </button>
             )}
           </>
+        ) : run.phase === 'wrong' ? (
+          <button
+            type="button"
+            className="btn btn--restart"
+            aria-label="Перезапустить задачу"
+            title="Перезапустить задачу"
+            onClick={trainer.restart}
+          >
+            <span className="btn__icon" aria-hidden="true">
+              ↻
+            </span>
+          </button>
         ) : (
           <button
             type="button"
@@ -303,6 +403,14 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
           >
             {run.hintOpen ? 'Скрыть подсказку' : 'Подсказка'}
           </button>
+        )}
+        {showNav && (
+          <ReviewNav
+            canPrev={navCanPrev}
+            canNext={navCanNext}
+            onPrev={preview ? trainer.handlePreviewPrev : trainer.handleReviewPrev}
+            onNext={preview ? trainer.handlePreviewNext : trainer.handleReviewNext}
+          />
         )}
       </div>
 
@@ -325,7 +433,27 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
         <summary className="theory__summary">Главная линия и источник</summary>
         <div className="theory__body">
           <div className="theory__subtitle">Главная линия {opening.title.toLowerCase()}</div>
-          <p className="theory__text theory__text--line">{opening.mainLineSan ?? '—'}</p>
+          <p className="theory__text theory__text--line">
+            {mainLineSans.length > 0
+              ? mainLineSans.map((san, index) => {
+                  const active = preview?.kind === 'main' && previewStep === index + 1;
+                  return (
+                    <span key={`${index}-${san}`}>
+                      {index > 0 ? ' ' : ''}
+                      <button
+                        type="button"
+                        className={`move-link${active ? ' move-link--active' : ''}`}
+                        title={`Показать на доске позицию после хода ${san}`}
+                        aria-pressed={active}
+                        onClick={() => trainer.previewMainLine(index)}
+                      >
+                        {san}
+                      </button>
+                    </span>
+                  );
+                })
+              : '—'}
+          </p>
           <p className="theory__text theory-source">
             Статистика ходов: {sourceLabel(info.sources)}
             {info.builtAt ? ` · книга собрана ${info.builtAt.slice(0, 10)}` : ''}.

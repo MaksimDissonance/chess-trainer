@@ -428,7 +428,7 @@ export default function App() {
         ? null
         : (reviewView?.wrongSquares ?? null);
   const movableColor = isTheoryView
-    ? theory.phase === 'our-turn'
+    ? theory.phase === 'our-turn' && !theory.viewingHistory && !theory.movePreview
       ? theory.ourColor
       : undefined
     : preview
@@ -443,13 +443,12 @@ export default function App() {
         : undefined;
   const handleBoardMove = isTheoryView ? handleTheoryMove : activeRunner.handleMove;
 
-  // Стрелки клавиатуры ← / → листают историю ходов задачи или ходы выбранного варианта теории
-  // (те же действия, что у кнопок «‹» / «›»).
+  // Стрелки клавиатуры ← / → листают историю ходов попытки или шаги просмотра
+  // (те же действия, что у кнопок «‹» / «›») — в любом разделе, где есть доска.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (mode === 'settings') return;
-      if (mode === 'openings' && openingsTab !== 'puzzles') return;
       const target = event.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
@@ -465,6 +464,19 @@ export default function App() {
         else handleTheoryNext();
         return;
       }
+      if (isTheoryView) {
+        if (theory.movePreview) {
+          event.preventDefault();
+          if (isLeft) theory.handlePreviewPrev();
+          else theory.handlePreviewNext();
+          return;
+        }
+        if (theory.phase === 'loading' || theory.phase === 'error') return;
+        event.preventDefault();
+        if (isLeft) theory.handleReviewPrev();
+        else theory.handleReviewNext();
+        return;
+      }
       if (activeRunner.loading || activeRunner.revealing) return;
       event.preventDefault();
       if (isLeft) activeRunner.handleReviewPrev();
@@ -472,7 +484,16 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, openingsTab, activeRunner, theoryPreview, handleTheoryPrev, handleTheoryNext]);
+  }, [
+    mode,
+    openingsTab,
+    activeRunner,
+    theoryPreview,
+    handleTheoryPrev,
+    handleTheoryNext,
+    isTheoryView,
+    theory,
+  ]);
 
   const fatalError = mode === 'tactics' ? metaError : null;
   const title =
@@ -548,7 +569,6 @@ export default function App() {
                     movableColor={movableColor}
                     lastMove={boardLastMove}
                     wrongSquares={boardWrongSquares}
-                    showWrongMark={!isTheoryView}
                     onMove={handleBoardMove}
                   />
                 </section>

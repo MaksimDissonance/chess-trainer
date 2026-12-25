@@ -901,26 +901,149 @@ try {
   assert(theoryStats.join('/') === '0/0/0', `стартовая статистика теории не 0/0/0: ${theoryStats.join('/')}`);
   log(`теория: загружена книга (${theoryInfo.openings.length} дебюта), французская защита, подсказка e6`);
 
-  // неверный ход: ошибка, красная подсветка, откат
+  await sleep(500); // даём доиграть анимациям позиции
+  const theoryRootSnapshot = await boardSnapshot();
+  const theoryStatus = () => page.locator('.panel--theory .status-text').innerText();
+  const theoryPreviewBar = page.locator('.panel--theory .theory-preview-bar');
+  const theoryRestart = page.locator('.panel--theory .panel__actions > .btn--restart');
+  const theoryNavPrev = page
+    .locator('.panel--theory')
+    .getByRole('button', { name: 'Предыдущий ход', exact: true });
+  const theoryNavNext = page
+    .locator('.panel--theory')
+    .getByRole('button', { name: 'Следующий ход', exact: true });
+  const theoryActionsButton = (name) =>
+    page.locator('.panel--theory .panel__actions').getByRole('button', { name, exact: true });
+  const waitTheoryBar = (needle) =>
+    page.waitForFunction(
+      (text) => (document.querySelector('.panel--theory .theory-preview-bar')?.textContent ?? '').includes(text),
+      needle,
+      { timeout: 3000 },
+    );
+
+  // Неверный ход в теории — та же механика, что в задачах: фигура остаётся на доске
+  // с крестиком и подсветкой, ходы заблокированы, вместо «Начать заново» появляется
+  // красная кнопка «Перезапустить задачу» (только «↻»), а стрелки листают попытку.
   await clickSquare('c7');
   await clickSquare('c5');
   await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
-  assert((await page.locator('.panel--theory .status-text').innerText()).includes('Неверно'), 'нет сообщения «Неверно» в теории');
+  assert(
+    (await theoryStatus()).includes('Неверно — перезапустите задачу, чтобы попробовать ещё.'),
+    'нет сообщения о необходимости перезапустить задачу в теории',
+  );
   await page.waitForFunction(
     () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
     null,
     { timeout: 3000 },
   );
   assert((await page.locator('.board-host square.wrong-move').count()) === 2, 'нет подсветки неверного хода в теории');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'нет крестика на поле ошибочного хода в теории');
+  assert((await page.locator('.wrong-mark').innerText()).trim() === '×', 'крестик ошибки в теории не «×»');
+  await theoryRestart.waitFor({ state: 'visible', timeout: 3000 });
+  assert(
+    (await page.locator('.panel--theory').getByRole('button', { name: 'Перезапустить задачу' }).count()) === 1,
+    'в теории нет кнопки «Перезапустить задачу» после ошибки',
+  );
+  assert((await theoryRestart.innerText()).trim() === '↻', 'кнопка перезапуска в теории должна быть только со значком «↻»');
+  assert((await theoryActionsButton('Начать заново').count()) === 0, 'в теории после ошибки «Начать заново» должна заменяться перезапуском');
+  assert(
+    await page.evaluate(() => {
+      const btn = document.querySelector('.panel--theory .panel__actions > .btn--restart');
+      const actions = document.querySelector('.panel--theory .panel__actions');
+      if (!btn || !actions) return false;
+      return Math.abs(btn.getBoundingClientRect().width - actions.getBoundingClientRect().width) < 1.5;
+    }),
+    'кнопка перезапуска в теории должна быть вытянута на всю ширину блока действий',
+  );
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/0/1', `после неверного хода в теории ожидалось 0/0/1, получили ${theoryStats.join('/')}`);
-  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  await page.locator('.panel--theory .review-nav').waitFor({ state: 'visible', timeout: 3000 });
+  assert(!(await theoryNavPrev.isDisabled()), 'после ошибки в теории стрелка «‹» должна быть доступна');
+  assert(await theoryNavNext.isDisabled(), 'на последнем ходу попытки теории стрелка «›» должна быть недоступна');
+  // Без автоматического отката: через 0.8 с ошибка всё ещё на доске.
+  await sleep(800);
+  assert((await page.locator('.panel--theory .status-card--wrong').count()) === 1, 'в теории после ошибки не должно быть автоматического отката');
+  assert((await page.locator('.board-host square.wrong-move').count()) === 2, 'подсветка ошибки в теории не должна исчезать без перезапуска');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'крестик ошибки в теории не должен исчезать без перезапуска');
+  await sleep(400);
+  const theoryWrongSnapshot = await boardSnapshot();
+  assert(theoryWrongSnapshot !== theoryRootSnapshot, 'ошибочный ход не изменил позицию на доске в теории');
+  // Стрелки «‹» / «›» и клавиши ←/→ листают историю попытки прямо в тренажёре теории.
+  await theoryNavPrev.click();
   await page.waitForFunction(
-    () => document.querySelectorAll('.board-host square.wrong-move').length === 0,
+    () =>
+      (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Просмотр: ход 0 из 1') &&
+      document.querySelector('.wrong-mark') === null,
     null,
     { timeout: 3000 },
   );
-  assert((await page.locator('.board-host square.wrong-move').count()) === 0, 'подсветка ошибки в теории не исчезла');
+  assert(await theoryNavPrev.isDisabled(), 'в начале истории теории стрелка «‹» должна быть недоступна');
+  assert(!(await theoryNavNext.isDisabled()), 'в начале истории теории стрелка «›» должна быть доступна');
+  await sleep(400);
+  assert((await boardSnapshot()) === theoryRootSnapshot, 'стрелка «‹» в теории не показала позицию до ошибки');
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
+  await page.waitForFunction(
+    () => document.querySelector('.wrong-mark') !== null && document.querySelectorAll('.board-host square.wrong-move').length === 2,
+    null,
+    { timeout: 3000 },
+  );
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(
+    () => (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Просмотр: ход 0 из 1'),
+    null,
+    { timeout: 3000 },
+  );
+  await theoryNavNext.click();
+  await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
+  // Перезапуск: позиция в начале, крестик и кнопка исчезают, история пуста, статистика сохраняется.
+  await theoryRestart.click();
+  await theoryRestart.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+  assert((await theoryStatus()).includes('Ваш ход — сыграйте по теории.'), 'после перезапуска теории статус не вернулся к началу');
+  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска теории остался крестик ошибки');
+  assert((await page.locator('.board-host square.wrong-move').count()) === 0, 'после перезапуска теории осталась подсветка ошибки');
+  assert(await theoryActionsButton('Начать заново').isVisible(), 'после перезапуска теории не вернулась кнопка «Начать заново»');
+  assert((await page.locator('.panel--theory .review-nav').count()) === 0, 'после перезапуска теории стрелки должны исчезнуть');
+  await sleep(500);
+  assert((await boardSnapshot()) === theoryRootSnapshot, 'после перезапуска теории позиция не вернулась к началу');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/0/1', `перезапуск теории не должен менять статистику, получили ${theoryStats.join('/')}`);
+  log('неверный ход в теории: крестик и подсветка без отката, кнопка «↻» на всю ширину, стрелки листают историю');
+
+  // Клик по названию хода в подсказке показывает позицию после него; стрелки листают просмотр.
+  const hintBestLink = page.locator('.panel--theory .theory-hint__move--best .theory-hint__san .move-link');
+  assert((await hintBestLink.innerText()).trim() === 'e6', 'название хода e6 в подсказке не кликабельно');
+  await hintBestLink.click();
+  await theoryPreviewBar.waitFor({ state: 'visible', timeout: 3000 });
+  await waitTheoryBar('Ход по теории');
+  await waitTheoryBar('ход 1 из 1 (e6)');
+  assert((await theoryStatus()).includes('Просмотр: Ход по теории'), 'статус не сообщает о просмотре хода из подсказки');
+  assert((await hintBestLink.getAttribute('aria-pressed')) === 'true', 'клик по ходу e6 в подсказке не подсветил его');
+  await sleep(500);
+  const afterHintE6Snapshot = await boardSnapshot();
+  assert(afterHintE6Snapshot !== theoryRootSnapshot, 'клик по ходу e6 в подсказке не показал позицию после него');
+  assert(!(await theoryNavPrev.isDisabled()) && (await theoryNavNext.isDisabled()), 'на шаге 1 из 1 стрелки просмотра должны быть в краевых состояниях');
+  await theoryNavPrev.click();
+  await waitTheoryBar('позиция до первого хода');
+  assert((await hintBestLink.getAttribute('aria-pressed')) === 'false', 'на шаге до хода подсветка e6 должна сниматься');
+  await sleep(400);
+  assert((await boardSnapshot()) === theoryRootSnapshot, 'стрелка «‹» в просмотре хода из подсказки не вернула исходную позицию');
+  await page.keyboard.press('ArrowRight');
+  await waitTheoryBar('ход 1 из 1 (e6)');
+  await sleep(400);
+  assert((await boardSnapshot()) === afterHintE6Snapshot, 'клавиша → не вернула позицию после хода e6');
+  await page.keyboard.press('ArrowLeft');
+  await waitTheoryBar('позиция до первого хода');
+  await page.locator('.panel--theory').getByRole('button', { name: 'Вернуться к теории', exact: true }).click();
+  await theoryPreviewBar.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  assert((await hintBestLink.getAttribute('aria-pressed')) === 'false', 'после возврата из просмотра подсветка хода в подсказке осталась');
+  await sleep(500);
+  assert((await boardSnapshot()) === theoryRootSnapshot, 'после возврата из просмотра хода позиция на доске не восстановилась');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/0/1', 'просмотр хода из подсказки не должен менять статистику теории');
+  log('подсказка теории: клик по e6 показывает позицию после хода, стрелки ‹/› и ←/→ листают просмотр');
 
   // верный ход e6: соперник отвечает по книге, возвращается наш ход
   await clickSquare('e7');
@@ -936,7 +1059,44 @@ try {
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/1/1', `после хода e6 ожидалось 0/1/1, получили ${theoryStats.join('/')}`);
   assert((await page.locator('.panel--theory .theory-hint__move--best').count()) === 1, 'после ответа соперника нет подсказки с главным ходом');
-  log(`французская защита: e6 принят, соперник ответил, статистика теории ${theoryStats.join('/')}`);
+  // История попытки теории: стрелки «‹» / «›» и клавиши ←/→ доступны после первого хода.
+  await page.locator('.panel--theory .review-nav').waitFor({ state: 'visible', timeout: 5000 });
+  await sleep(500);
+  const liveAfterE6Snapshot = await boardSnapshot();
+  assert(!(await theoryNavPrev.isDisabled()), 'после ходов в теории стрелка «‹» должна быть доступна');
+  assert(await theoryNavNext.isDisabled(), 'в текущей позиции теории стрелка «›» должна быть недоступна');
+  await theoryNavPrev.click();
+  await page.waitForFunction(
+    () => (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Просмотр: ход 1 из 2'),
+    null,
+    { timeout: 3000 },
+  );
+  await sleep(400);
+  const afterOurE6Snapshot = await boardSnapshot();
+  assert(afterOurE6Snapshot !== liveAfterE6Snapshot, 'стрелка «‹» в теории не показала позицию после нашего хода e6');
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(
+    () => (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Просмотр: ход 0 из 2'),
+    null,
+    { timeout: 3000 },
+  );
+  assert(await theoryNavPrev.isDisabled(), 'в корне истории теории стрелка «‹» должна быть недоступна');
+  assert(!(await theoryNavNext.isDisabled()), 'в корне истории теории стрелка «›» должна быть доступна');
+  await sleep(400);
+  assert((await boardSnapshot()) === theoryRootSnapshot, 'клавиша ← в теории не довела до корня дебюта');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(
+    () => (document.querySelector('.panel--theory .status-text')?.textContent ?? '').includes('Просмотр: ход 1 из 2'),
+    null,
+    { timeout: 3000 },
+  );
+  await sleep(400);
+  assert((await boardSnapshot()) === afterOurE6Snapshot, 'клавиша → в теории не вернула позицию после хода e6');
+  await theoryNavNext.click();
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  await sleep(500);
+  assert((await boardSnapshot()) === liveAfterE6Snapshot, 'стрелка «›» в теории не вернула к текущей позиции');
+  log(`французская защита: e6 принят, соперник ответил, стрелки ‹/› и ←/→ листают историю, статистика теории ${theoryStats.join('/')}`);
 
   // лондонская система: на 1-м ходу два книжных хода, неглавный Nf3 тоже засчитывается
   const londonRootResponse = page.waitForResponse(
@@ -950,6 +1110,8 @@ try {
   const londonTheoryRoot = await (await londonRootResponse).json();
   assert(londonTheoryRoot.moves.map((m) => m.uci).join(',') === 'd2d4,g1f3', 'в книге Лондона на 1-м ходу не d4 и Nf3');
   await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 8000 });
+  await sleep(500);
+  const londonRootSnapshot = await boardSnapshot();
   assert((await page.locator('.board-host').getAttribute('class'))?.includes('orientation-white'), 'доска в лондонской системе не развёрнута за белых');
   assert((await page.locator('.panel--theory .badge--accent').innerText()).trim() === 'Лондонская система', 'бейдж дебюта не обновился');
   assert((await page.locator('.panel--theory .theory-hint__move').count()) === 2, 'в подсказке Лондона не два книжных хода');
@@ -970,7 +1132,38 @@ try {
     (await page.locator('.panel--theory .theory-notice').innerText()).includes('Ход по теории, но главный — d4'),
     'нет пояснения, что ход книжный, но главный — d4',
   );
-  log(`лондонская система: Nf3 засчитан с пояснением «главный — d4», статистика ${theoryStats.join('/')}`);
+  // Название главного хода d4 в пояснении кликабельно: показывает позицию после d4,
+  // стрелки листают просмотр, «Вернуться к теории» возвращает к текущей позиции.
+  await sleep(500);
+  const londonLiveSnapshot = await boardSnapshot();
+  const noticeMoveLink = page.locator('.panel--theory .theory-notice .move-link');
+  assert((await noticeMoveLink.innerText()).trim() === 'd4', 'название главного хода d4 в пояснении не кликабельно');
+  await noticeMoveLink.click();
+  await theoryPreviewBar.waitFor({ state: 'visible', timeout: 3000 });
+  await waitTheoryBar('Главный ход');
+  await waitTheoryBar('ход 1 из 1 (d4)');
+  assert((await theoryStatus()).includes('Просмотр: Главный ход'), 'статус не сообщает о просмотре главного хода');
+  assert((await page.locator('.panel--theory .theory-notice').count()) === 0, 'на время просмотра главного хода пояснение должно скрываться');
+  await sleep(500);
+  const londonAfterD4Snapshot = await boardSnapshot();
+  assert(londonAfterD4Snapshot !== londonLiveSnapshot, 'клик по d4 в пояснении не показал позицию после главного хода');
+  await theoryNavPrev.click();
+  await waitTheoryBar('позиция до первого хода');
+  await sleep(400);
+  assert((await boardSnapshot()) === londonRootSnapshot, 'шаг назад от главного хода d4 не показал корневую позицию');
+  await page.keyboard.press('ArrowRight');
+  await waitTheoryBar('ход 1 из 1 (d4)');
+  await sleep(400);
+  assert((await boardSnapshot()) === londonAfterD4Snapshot, 'клавиша → не вернула позицию после d4');
+  await page.locator('.panel--theory').getByRole('button', { name: 'Вернуться к теории', exact: true }).click();
+  await theoryPreviewBar.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  await sleep(500);
+  assert((await boardSnapshot()) === londonLiveSnapshot, 'после возврата из просмотра главного хода позиция не восстановилась');
+  assert((await page.locator('.panel--theory .theory-notice').innerText()).includes('главный — d4'), 'после возврата пояснение про главный ход не вернулось');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/2/1', 'просмотр главного хода не должен менять статистику теории');
+  log(`лондонская система: Nf3 засчитан с кликабельным пояснением «главный — d4», статистика ${theoryStats.join('/')}`);
 
   // режим «Линии»: проходим главную линию лондонской системы целиком
   const londonMain = theoryInfo.openings
@@ -982,24 +1175,76 @@ try {
   assert((await page.locator('.panel--theory .line-option--active').getAttribute('title')) === londonMain.san.join(' '), 'активна не главная линия');
   assert((await page.locator('.panel--theory .theory-hint__san').innerText()).trim() === londonMain.san[0], 'подсказка линии не показывает первый ход');
 
-  // неверный ход в линии — ошибка и откат
+  // неверный ход в линии — та же механика ошибки, что в задачах: крестик, подсветка, перезапуск
+  await sleep(500);
+  const lineRootSnapshot = await boardSnapshot();
   await clickSquare('e2');
   await clickSquare('e4');
   await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
-  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  assert(
+    (await theoryStatus()).includes('Неверно — перезапустите задачу, чтобы попробовать ещё.'),
+    'в линии нет сообщения о перезапуске после ошибки',
+  );
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.wrong-mark').count()) === 1, 'в линии нет крестика на поле ошибочного хода');
+  await theoryRestart.waitFor({ state: 'visible', timeout: 3000 });
+  assert((await theoryActionsButton('Начать заново').count()) === 0, 'в линии после ошибки «Начать заново» должна заменяться перезапуском');
+  await sleep(800);
+  assert((await page.locator('.panel--theory .status-card--wrong').count()) === 1, 'в линии после ошибки не должно быть автоматического отката');
+  assert((await page.locator('.wrong-mark').count()) === 1, 'крестик ошибки в линии исчез без перезапуска');
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/2/2', `после ошибки в линии ожидалось 0/2/2, получили ${theoryStats.join('/')}`);
+  await theoryRestart.click();
+  await theoryRestart.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.panel--theory .status-card--player').waitFor({ timeout: 3000 });
+  assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска линии остался крестик ошибки');
+  assert((await page.locator('.panel--theory .theory-hint__san').innerText()).trim() === londonMain.san[0], 'после перезапуска линии подсказка не показывает первый ход');
+  await sleep(400);
+  assert((await boardSnapshot()) === lineRootSnapshot, 'перезапуск линии не вернул корневую позицию');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === '0/2/2', 'перезапуск линии не должен менять статистику теории');
+  log('неверный ход в линии: крестик на доске, кнопка «↻», без отката; перезапуск возвращает линию к началу');
 
   await playTheoryLine(londonMain);
   assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'нет сообщения «Линия пройдена»');
-  assert((await page.locator('.panel--theory .solution-line').innerText()).trim() === londonMain.san.join(' '), 'SAN пройденной линии не совпал');
+  const londonSolutionButtons = page.locator('.panel--theory .solution-line .solution-move');
+  assert((await londonSolutionButtons.count()) === londonMain.san.length, 'SAN пройденной линии не все стали кнопками');
+  assert(
+    (await londonSolutionButtons.allInnerTexts()).map((t) => t.trim()).join(' ') === londonMain.san.join(' '),
+    'SAN пройденной линии не совпал',
+  );
   theoryStats = await statValues();
   const afterLondonLine = [1, 2 + londonMain.moves.length / 2, 2];
   assert(
     theoryStats.join('/') === afterLondonLine.join('/'),
     `после прохождения линии Лондона ожидалось ${afterLondonLine.join('/')}, получили ${theoryStats.join('/')}`,
   );
-  log(`линия Лондона пройдена: ${londonMain.san.join(' ')}, статистика теории ${theoryStats.join('/')}`);
+  // В пройденной линии ходы в итоговой строке кликабельны: показывают позицию, стрелки листают её.
+  await sleep(500);
+  const londonFinalSnapshot = await boardSnapshot();
+  await londonSolutionButtons.nth(0).click();
+  await theoryPreviewBar.waitFor({ state: 'visible', timeout: 3000 });
+  await waitTheoryBar('Пройденная линия');
+  await waitTheoryBar(`ход 1 из ${londonMain.san.length} (${londonMain.san[0]})`);
+  assert((await theoryStatus()).includes('Просмотр: Пройденная линия'), 'статус не сообщает о просмотре пройденной линии');
+  assert((await londonSolutionButtons.nth(0).getAttribute('aria-current')) === 'true', 'клик по ходу пройденной линии не подсветил его');
+  await sleep(500);
+  assert((await boardSnapshot()) !== londonFinalSnapshot, 'клик по ходу пройденной линии не изменил позицию на доске');
+  await page.keyboard.press('ArrowRight');
+  await waitTheoryBar(`ход 2 из ${londonMain.san.length} (${londonMain.san[1]})`);
+  assert((await londonSolutionButtons.nth(1).getAttribute('aria-current')) === 'true', 'стрелка → не перевела подсветку на второй ход линии');
+  await page.locator('.panel--theory').getByRole('button', { name: 'Вернуться к теории', exact: true }).click();
+  await theoryPreviewBar.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.panel--theory .status-card--solved').waitFor({ timeout: 3000 });
+  await sleep(500);
+  assert((await boardSnapshot()) === londonFinalSnapshot, 'после возврата из просмотра пройденной линии позиция не восстановилась');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === afterLondonLine.join('/'), 'просмотр пройденной линии не должен менять статистику теории');
+  log(`линия Лондона пройдена: ${londonMain.san.join(' ')}, ходы в итоге кликабельны, статистика теории ${theoryStats.join('/')}`);
 
   // «Следующая линия» переключает на следующую линию
   await page.getByRole('button', { name: 'Следующая линия', exact: true }).click();
@@ -1026,14 +1271,50 @@ try {
   );
   await playTheoryLine(frenchMain);
   assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'французская линия не завершилась');
-  assert((await page.locator('.panel--theory .solution-line').innerText()).trim() === frenchMain.san.join(' '), 'SAN французской линии не совпал');
+  const frenchSolutionButtons = page.locator('.panel--theory .solution-line .solution-move');
+  assert(
+    (await frenchSolutionButtons.allInnerTexts()).map((t) => t.trim()).join(' ') === frenchMain.san.join(' '),
+    'SAN французской линии не совпал',
+  );
   theoryStats = await statValues();
   const afterFrenchLine = [2, 2 + londonMain.moves.length / 2 + frenchMain.moves.length / 2, 2];
   assert(
     theoryStats.join('/') === afterFrenchLine.join('/'),
     `после французской линии ожидалось ${afterFrenchLine.join('/')}, получили ${theoryStats.join('/')}`,
   );
-  log(`главная линия французской защиты с рокировкой пройдена (${frenchMain.san.length} полуходов), статистика теории ${theoryStats.join('/')}`);
+  // «Главная линия и источник»: ходы главной линии кликабельны и показывают позицию после хода;
+  // стрелки ←/→ листают её шаги, «Вернуться к теории» возвращает итог линии.
+  await sleep(500);
+  const frenchFinalSnapshot = await boardSnapshot();
+  const frenchMainLineSan = theoryInfo.openings
+    .find((o) => o.id === 'french')
+    .mainLineSan.trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  await page.locator('.panel--theory .theory__summary').click();
+  const mainLineLinks = page.locator('.panel--theory .theory__text--line .move-link');
+  await mainLineLinks.first().waitFor({ state: 'visible', timeout: 3000 });
+  assert((await mainLineLinks.count()) === frenchMainLineSan.length, 'не все ходы главной линии стали кликабельными');
+  await mainLineLinks.nth(0).click();
+  await theoryPreviewBar.waitFor({ state: 'visible', timeout: 3000 });
+  await waitTheoryBar('Главная линия');
+  await waitTheoryBar(`ход 1 из ${frenchMainLineSan.length} (${frenchMainLineSan[0]})`);
+  assert((await theoryStatus()).includes('Просмотр: Главная линия'), 'статус не сообщает о просмотре главной линии');
+  assert((await mainLineLinks.nth(0).getAttribute('aria-pressed')) === 'true', 'клик по ходу главной линии не подсветил его');
+  await sleep(500);
+  assert((await boardSnapshot()) !== frenchFinalSnapshot, 'клик по ходу главной линии не изменил позицию на доске');
+  await page.keyboard.press('ArrowRight');
+  await waitTheoryBar(`ход 2 из ${frenchMainLineSan.length} (${frenchMainLineSan[1]})`);
+  assert((await mainLineLinks.nth(1).getAttribute('aria-pressed')) === 'true', 'клавиша → не перевела главную линию на второй ход');
+  await page.locator('.panel--theory').getByRole('button', { name: 'Вернуться к теории', exact: true }).click();
+  await theoryPreviewBar.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.panel--theory .status-card--solved').waitFor({ timeout: 3000 });
+  await page.locator('.panel--theory .theory__summary').click(); // закрываем детали
+  await sleep(500);
+  assert((await boardSnapshot()) === frenchFinalSnapshot, 'после возврата из просмотра главной линии позиция не восстановилась');
+  theoryStats = await statValues();
+  assert(theoryStats.join('/') === afterFrenchLine.join('/'), 'просмотр главной линии не должен менять статистику теории');
+  log(`главная линия французской защиты с рокировкой пройдена (${frenchMain.san.length} полуходов), ходы главной линии кликабельны, статистика теории ${theoryStats.join('/')}`);
 
   // возвращаемся в «Задачи» — тактическая лента и её статистика сохранились отдельно
   await page.getByRole('button', { name: 'Задачи', exact: true }).click();

@@ -1039,6 +1039,40 @@ button {
   outline-offset: 1px;
 }
 
+/* Кликабельные названия ходов в любом тексте теории (подсказка, пояснение, главная линия). */
+.move-link {
+  padding: 0 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-text);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 800;
+  line-height: inherit;
+  text-decoration: underline dotted rgba(129, 182, 76, 0.55);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.move-link:hover {
+  background: var(--accent-soft);
+  color: #ffffff;
+}
+
+.move-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.move-link--active,
+.move-link--active:hover {
+  background: var(--accent);
+  color: #1c2a10;
+  text-decoration: none;
+}
+
 .theory-move-num {
   color: var(--muted);
 }

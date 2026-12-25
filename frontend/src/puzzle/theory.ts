@@ -57,12 +57,40 @@ export function pickOpponentMove(
   return moves[moves.length - 1];
 }
 
-/** Пояснение к правильному, но не главному ходу; null — ход главный. */
-export function nonBestNotice(move: TheoryMove, moves: TheoryMove[]): string | null {
+/** Главный ход, если сыгранный — правильный, но не главный; иначе null. */
+export function nonBestMove(move: TheoryMove, moves: TheoryMove[]): TheoryMove | null {
   if (move.isBest) return null;
   const best = moves.find((m) => m.isBest) ?? moves[0];
   if (!best || best.uci === move.uci) return null;
+  return best;
+}
+
+/** Пояснение к правильному, но не главному ходу; null — ход главный. */
+export function nonBestNotice(move: TheoryMove, moves: TheoryMove[]): string | null {
+  const best = nonBestMove(move, moves);
+  if (!best) return null;
   return `Ход по теории, но главный — ${best.san} (${formatShare(best.frequency)} партий).`;
+}
+
+export interface SanLineStep {
+  fen: string;
+  lastMove: [string, string] | null;
+  san: string | null;
+}
+
+/** Позиции строки SAN-ходов от корневой позиции: шаг 0 — корень, k — после k-го хода. */
+export function sanLineSteps(rootFen: string, sans: string[]): SanLineStep[] {
+  const chess = new Chess(rootFen);
+  const steps: SanLineStep[] = [{ fen: rootFen, lastMove: null, san: null }];
+  for (const san of sans) {
+    try {
+      const played = chess.move(san);
+      steps.push({ fen: chess.fen(), lastMove: [played.from, played.to], san: played.san });
+    } catch {
+      break;
+    }
+  }
+  return steps;
 }
 
 /** Линия по id или первая доступная. */

@@ -3,11 +3,13 @@ import type { TheoryMove, TheoryOpening } from '../api';
 import {
   formatShare,
   nextLineOf,
+  nonBestMove,
   nonBestNotice,
   ourColorFor,
   parseUci,
   pickOpponentMove,
   resolveLine,
+  sanLineSteps,
   sanSequence,
 } from './theory';
 
@@ -85,6 +87,38 @@ describe('nonBestNotice', () => {
   it('без явного isBest считает главным первый ход', () => {
     const fallback = moves.map((m) => ({ ...m, isBest: false }));
     expect(nonBestNotice(fallback[1], fallback)).toContain('Nf3');
+  });
+});
+
+describe('nonBestMove', () => {
+  const moves = [
+    move({ uci: 'd2d4', san: 'd4', frequency: 0.6, isBest: true }),
+    move({ uci: 'g1f3', san: 'Nf3', frequency: 0.3 }),
+  ];
+
+  it('возвращает главный ход для неглавного и null для главного', () => {
+    expect(nonBestMove(moves[1], moves)?.san).toBe('d4');
+    expect(nonBestMove(moves[0], moves)).toBeNull();
+    expect(nonBestMove({ ...moves[1], isBest: true }, moves)).toBeNull();
+  });
+});
+
+describe('sanLineSteps', () => {
+  const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+  it('строит позиции от корня: шаг 0 — корень, дальше — после каждого хода', () => {
+    const steps = sanLineSteps(start, ['d4', 'Nf6', 'Nf3']);
+    expect(steps).toHaveLength(4);
+    expect(steps[0]).toMatchObject({ fen: start, lastMove: null, san: null });
+    expect(steps[1]).toMatchObject({ lastMove: ['d2', 'd4'], san: 'd4' });
+    expect(steps[2]).toMatchObject({ lastMove: ['g8', 'f6'], san: 'Nf6' });
+    expect(steps[3]).toMatchObject({ lastMove: ['g1', 'f3'], san: 'Nf3' });
+    expect(steps[3].fen).not.toBe(start);
+  });
+
+  it('останавливается на неразбираемом ходе, не теряя уже построенные шаги', () => {
+    const steps = sanLineSteps(start, ['e4', 'не-ход', 'e5']);
+    expect(steps.map((s) => s.san)).toEqual([null, 'e4']);
   });
 });
 
