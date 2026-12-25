@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { clampWin, formatEvalDescription, formatEvalScore } from '../puzzle/eval';
+import { clampWin, formatEvalBarScore, formatEvalDescription } from '../puzzle/eval';
 import { useBoardEval } from '../puzzle/useBoardEval';
 
 interface EvalBarProps {
@@ -22,7 +22,7 @@ export function EvalBar({ fen, orientation }: EvalBarProps) {
     orientation === 'white' ? 'column-reverse' : 'column';
   const scoreText =
     (ready || showPrevious) && value
-      ? formatEvalScore(value)
+      ? formatEvalBarScore(value)
       : status === 'loading'
         ? '…'
         : '—';

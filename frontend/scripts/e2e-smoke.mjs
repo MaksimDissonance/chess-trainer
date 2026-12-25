@@ -143,7 +143,7 @@ try {
     'у готового столбика оценки нет доли белых data-white-win',
   );
   assert(
-    /^([+−]\d|#|−#|1-0|0-1|0\.0)/.test((await page.locator('.eval-bar__score').innerText()).trim()),
+    /^([+−-]?\d|#|−#|1-0|0-1|0\.0)/.test((await page.locator('.eval-bar__score').innerText()).trim()),
     `в столбике оценки не видно числовой оценки: «${await page.locator('.eval-bar__score').innerText()}»`,
   );
   log(`задача ${puzzle.id}: рейтинг ${puzzle.rating}, приём «${puzzle.motifTitle}», ход ${puzzle.sideToMove}`);

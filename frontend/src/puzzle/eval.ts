@@ -21,6 +21,23 @@ export function formatEvalScore(value: Pick<EvalScore, 'cp' | 'mate' | 'win'>): 
   return `${cp > 0 ? '+' : MINUS}${text}`;
 }
 
+/**
+ * Короткая подпись над столбиком оценки, как на chess.com: положительная оценка без «+»
+ * (0.9), отрицательная с минусом (−1.2), мат #3 / −#2, 1-0 / 0-1, 0.0.
+ */
+export function formatEvalBarScore(value: Pick<EvalScore, 'cp' | 'mate' | 'win'>): string {
+  if (value.mate !== null && value.mate !== undefined) {
+    if (value.mate === 0) return clampWin(value.win) >= 50 ? '1-0' : '0-1';
+    return value.mate > 0 ? `#${value.mate}` : `${MINUS}#${Math.abs(value.mate)}`;
+  }
+  const cp = value.cp ?? 0;
+  if (cp === 0) return '0.0';
+  const abs = Math.abs(cp);
+  const pawns = abs / 100;
+  const text = abs >= 10 ? pawns.toFixed(1) : pawns.toFixed(2);
+  return `${cp < 0 ? MINUS : ''}${text}`;
+}
+
 /** Описание для aria-label/title столбика оценки. */
 export function formatEvalDescription(value: Pick<EvalScore, 'cp' | 'mate' | 'win'>): string {
   if (value.mate !== null && value.mate !== undefined) {
