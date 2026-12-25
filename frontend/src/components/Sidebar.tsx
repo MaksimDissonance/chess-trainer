@@ -1,4 +1,4 @@
-export type AppMode = 'tactics' | 'openings' | 'settings';
+export type AppMode = 'tactics' | 'openings' | 'games' | 'settings';
 
 interface SidebarProps {
   mode: AppMode;
@@ -38,12 +38,16 @@ export function Sidebar({ mode, onSelectMode }: SidebarProps) {
           </span>
           Дебюты
         </button>
-        <button type="button" className="sidebar__item" disabled>
+        <button
+          type="button"
+          className={`sidebar__item${mode === 'games' ? ' sidebar__item--active' : ''}`}
+          aria-current={mode === 'games' ? 'page' : undefined}
+          onClick={() => onSelectMode('games')}
+        >
           <span className="sidebar__item-icon" aria-hidden="true">
             📊
           </span>
           Анализ партий
-          <span className="sidebar__badge">скоро</span>
         </button>
         <button type="button" className="sidebar__item" disabled>
           <span className="sidebar__item-icon" aria-hidden="true">

@@ -9,6 +9,7 @@ import {
   type OpeningsMeta,
 } from './api';
 import { Board } from './components/Board';
+import { GamesPanel } from './components/GamesPanel';
 import { OpeningsPanel } from './components/OpeningsPanel';
 import { PuzzlePanel } from './components/PuzzlePanel';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -22,6 +23,7 @@ import {
 import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
 import { historyPosition } from './puzzle/session';
 import { theoryPreviewStep, type TheoryPreview } from './puzzle/openingsTheory';
+import { useGamesTrainer } from './puzzle/useGamesTrainer';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -70,7 +72,7 @@ function writeRatingRange(minKey: string, maxKey: string, range: RatingRange): v
 export default function App() {
   const [mode, setMode] = useState<AppMode>(() => {
     const saved = readSetting(STORAGE_MODE, 'tactics');
-    return saved === 'openings' || saved === 'settings' ? saved : 'tactics';
+    return saved === 'openings' || saved === 'games' || saved === 'settings' ? saved : 'tactics';
   });
 
   // --- Раздел «Задачи» (тактика) ---
@@ -121,6 +123,13 @@ export default function App() {
     resetPreferences: resetTheoryPreferences,
     handleMove: handleTheoryMove,
   } = theory;
+  // --- Подраздел «Анализ партий» ---
+  const games = useGamesTrainer();
+  const {
+    ensureLoaded: ensureGamesLoaded,
+    resetPreferences: resetGamePreferences,
+    clearTransient: clearGamesTransient,
+  } = games;
 
   const loadTactics = useCallback(
     (nextRange: RatingRange, nextMotif: string, options?: LoadOptions) => {
@@ -225,17 +234,26 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, openingsTab]);
 
+  useEffect(() => {
+    if (mode === 'games') ensureGamesLoaded();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
   const handleOpeningsTab = useCallback((tab: OpeningsTab) => {
     setTheoryPreview(null);
     setOpeningsTab(tab);
     writeSetting(STORAGE_OPENINGS_TAB, tab);
   }, []);
 
-  const handleSelectMode = useCallback((next: AppMode) => {
-    setTheoryPreview(null);
-    setMode(next);
-    writeSetting(STORAGE_MODE, next);
-  }, []);
+  const handleSelectMode = useCallback(
+    (next: AppMode) => {
+      setTheoryPreview(null);
+      clearGamesTransient();
+      setMode(next);
+      writeSetting(STORAGE_MODE, next);
+    },
+    [clearGamesTransient],
+  );
 
   const handleRange = useCallback(
     (nextRange: RatingRange) => {
@@ -392,14 +410,18 @@ export default function App() {
     loadTactics(defaults, 'any', { preserveStreak: true });
     void fetchOpeningsData(defaults, 'french', 'all', { preserveStreak: true });
     resetTheoryPreferences();
-  }, [loadTactics, fetchOpeningsData, resetTheoryPreferences]);
+    resetGamePreferences();
+  }, [loadTactics, fetchOpeningsData, resetTheoryPreferences, resetGamePreferences]);
 
   const isTheoryView = mode === 'openings' && openingsTab === 'theory';
+  const isGamesView = mode === 'games';
   const activeRunner = mode === 'tactics' ? tactics : openingRunner;
   const activeSession = activeRunner.session;
   const orientation = isTheoryView
     ? theory.ourColor
-    : (activeSession?.playerColor ?? 'white');
+    : isGamesView
+      ? games.orientation
+      : (activeSession?.playerColor ?? 'white');
   // Просмотр варианта из теории дебюта (только на вкладке «Задачи» раздела «Дебюты»).
   const preview = mode === 'openings' && openingsTab === 'puzzles' ? theoryPreview : null;
   const previewStep = preview ? theoryPreviewStep(preview) : null;
@@ -410,38 +432,50 @@ export default function App() {
     : null;
   const boardFen = isTheoryView
     ? theory.fen
-    : previewStep
-      ? previewStep.fen
-      : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
+    : isGamesView
+      ? games.boardFen
+      : previewStep
+        ? previewStep.fen
+        : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
   const boardLastMove = isTheoryView
     ? theory.lastMove
-    : previewStep
-      ? previewStep.lastMove
-      : activeRunner.revealFrame
-        ? activeRunner.revealFrame.lastMove
-        : (reviewView?.lastMove ?? null);
+    : isGamesView
+      ? games.boardLastMove
+      : previewStep
+        ? previewStep.lastMove
+        : activeRunner.revealFrame
+          ? activeRunner.revealFrame.lastMove
+          : (reviewView?.lastMove ?? null);
   const boardWrongSquares = isTheoryView
     ? theory.wrongSquares
-    : preview
-      ? null
-      : activeRunner.revealFrame || activeRunner.revealing
+    : isGamesView
+      ? games.boardWrongSquares
+      : preview
         ? null
-        : (reviewView?.wrongSquares ?? null);
+        : activeRunner.revealFrame || activeRunner.revealing
+          ? null
+          : (reviewView?.wrongSquares ?? null);
   const movableColor = isTheoryView
     ? theory.phase === 'our-turn' && !theory.viewingHistory && !theory.movePreview
       ? theory.ourColor
       : undefined
-    : preview
-      ? undefined
-      : activeSession &&
-          activeSession.phase === 'player' &&
-          !activeRunner.revealFrame &&
-          !activeRunner.loading &&
-          !activeRunner.revealing &&
-          !activeRunner.viewingHistory
-        ? activeSession.playerColor
-        : undefined;
-  const handleBoardMove = isTheoryView ? handleTheoryMove : activeRunner.handleMove;
+    : isGamesView
+      ? games.movableColor
+      : preview
+        ? undefined
+        : activeSession &&
+            activeSession.phase === 'player' &&
+            !activeRunner.revealFrame &&
+            !activeRunner.loading &&
+            !activeRunner.revealing &&
+            !activeRunner.viewingHistory
+          ? activeSession.playerColor
+          : undefined;
+  const handleBoardMove = isTheoryView
+    ? handleTheoryMove
+    : isGamesView
+      ? games.handleBoardMove
+      : activeRunner.handleMove;
 
   // Стрелки клавиатуры ← / → листают историю ходов попытки или шаги просмотра
   // (те же действия, что у кнопок «‹» / «›») — в любом разделе, где есть доска.
@@ -477,6 +511,20 @@ export default function App() {
         else theory.handleReviewNext();
         return;
       }
+      if (isGamesView) {
+        if (games.preview) {
+          event.preventDefault();
+          if (isLeft) games.handlePreviewPrev();
+          else games.handlePreviewNext();
+          return;
+        }
+        if (games.historyTotal > 0) {
+          event.preventDefault();
+          if (isLeft) games.handleReviewPrev();
+          else games.handleReviewNext();
+        }
+        return;
+      }
       if (activeRunner.loading || activeRunner.revealing) return;
       event.preventDefault();
       if (isLeft) activeRunner.handleReviewPrev();
@@ -492,12 +540,20 @@ export default function App() {
     handleTheoryPrev,
     handleTheoryNext,
     isTheoryView,
+    isGamesView,
     theory,
+    games,
   ]);
 
   const fatalError = mode === 'tactics' ? metaError : null;
   const title =
-    mode === 'tactics' ? 'Решать задачи' : mode === 'openings' ? 'Дебюты' : 'Настройки';
+    mode === 'tactics'
+      ? 'Решать задачи'
+      : mode === 'openings'
+        ? 'Дебюты'
+        : mode === 'games'
+          ? 'Анализ партий'
+          : 'Настройки';
   const subtitle =
     mode === 'tactics'
       ? `Тактика · база Lichess${meta ? ` · ${meta.motifs.length} приёмов` : ''}`
@@ -505,7 +561,9 @@ export default function App() {
         ? isTheoryView
           ? 'Тренажёр теории: французская защита и лондонская система'
           : 'Французская защита и лондонская система · теория и типовые задачи'
-        : 'Статистика и сброс настроек тренажёра';
+        : mode === 'games'
+          ? 'PGN с chess.com, ошибки Stockfish и задачи «найди лучший ход»'
+          : 'Статистика и сброс настроек тренажёра';
 
   return (
     <div className="app">
@@ -560,6 +618,29 @@ export default function App() {
               </div>
             )}
 
+            {!fatalError && mode === 'games' && (
+              <div className="tabs" role="tablist" aria-label="Подразделы анализа партий">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={games.tab === 'games'}
+                  className={`tabs__btn${games.tab === 'games' ? ' tabs__btn--active' : ''}`}
+                  onClick={() => games.setTab('games')}
+                >
+                  Партии
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={games.tab === 'training'}
+                  className={`tabs__btn${games.tab === 'training' ? ' tabs__btn--active' : ''}`}
+                  onClick={() => games.setTab('training')}
+                >
+                  Тренировка ошибок
+                </button>
+              </div>
+            )}
+
             {!fatalError && (
               <div className="content">
                 <section className="board-column" aria-label="Шахматная доска">
@@ -599,6 +680,8 @@ export default function App() {
                   )
                 ) : isTheoryView ? (
                   <TheoryPanel trainer={theory} />
+                ) : isGamesView ? (
+                  <GamesPanel trainer={games} />
                 ) : openings ? (
                   <OpeningsPanel
                     meta={openings}
