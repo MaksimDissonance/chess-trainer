@@ -1,6 +1,6 @@
 import type { Meta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
-import type { SessionState } from '../puzzle/session';
+import { historyLength, type SessionState } from '../puzzle/session';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
@@ -15,6 +15,7 @@ interface PuzzlePanelProps {
   loadError: string | null;
   stats: Stats;
   reviewStep: number;
+  viewingHistory: boolean;
   onRange: (range: RatingRange) => void;
   onMotif: (id: string) => void;
   onNew: () => void;
@@ -36,6 +37,7 @@ export function PuzzlePanel({
   loadError,
   stats,
   reviewStep,
+  viewingHistory,
   onRange,
   onMotif,
   onNew,
@@ -46,7 +48,6 @@ export function PuzzlePanel({
   onReviewPrev,
   onReviewNext,
 }: PuzzlePanelProps) {
-  const status = buildStatus(session, loading, revealing, loadError);
   const selectedMotif = meta.motifs.find((m) => m.id === motif);
   // Для «Все приёмы» подпись не показываем (остаётся только описание выбранного приёма).
   const motifDescription = motif === meta.anyMotif.id ? '' : (selectedMotif?.description ?? '');
@@ -55,11 +56,19 @@ export function PuzzlePanel({
   const isFinished = phase === 'solved' || phase === 'revealed';
   const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
   const canRestart = canRestartPuzzle(session, loading, revealing);
-  const reviewTotal = session?.solutionSan.length ?? 0;
+  const reviewTotal = session ? historyLength(session) : 0;
   const reviewCurrent = Math.max(0, Math.min(reviewTotal, reviewStep));
   const showSolution = Boolean(session) && isFinished && reviewTotal > 0;
+  const showReviewNav = Boolean(session) && !loading && !revealing && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
+  const status =
+    viewingHistory && session && !isFinished
+      ? {
+          tone: 'idle' as const,
+          title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
+        }
+      : buildStatus(session, loading, revealing, loadError);
 
   return (
     <section className="panel" aria-label="Задачи">
@@ -85,7 +94,7 @@ export function PuzzlePanel({
             <button
               key={item.id}
               type="button"
-              title={item.description}
+              title={item.description || undefined}
               className={`chip${motif === item.id ? ' chip--active' : ''}`}
               aria-pressed={motif === item.id}
               onClick={() => onMotif(item.id)}
@@ -94,26 +103,8 @@ export function PuzzlePanel({
             </button>
           ))}
         </div>
+        {motifDescription && <p className="motif-desc">{motifDescription}</p>}
       </div>
-
-      {(canRestart || motifDescription) && (
-        <div className="puzzle-toolbar">
-          {canRestart && (
-            <button
-              type="button"
-              className="btn btn--restart"
-              aria-label="Перезапустить задачу"
-              title="Перезапустить задачу"
-              onClick={onRestart}
-            >
-              <span className="btn__icon" aria-hidden="true">
-                ↻
-              </span>
-            </button>
-          )}
-          {motifDescription && <p className="motif-desc">{motifDescription}</p>}
-        </div>
-      )}
 
       {loadError && (
         <div className="error-box" role="alert">
@@ -146,13 +137,27 @@ export function PuzzlePanel({
       </div>
 
       <div className="panel__actions">
-        <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
-          {primaryLabel}
-        </button>
+        {canRestart ? (
+          <button
+            type="button"
+            className="btn btn--restart"
+            aria-label="Перезапустить задачу"
+            title="Перезапустить задачу"
+            onClick={onRestart}
+          >
+            <span className="btn__icon" aria-hidden="true">
+              ↻
+            </span>
+          </button>
+        ) : (
+          <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
+            {primaryLabel}
+          </button>
+        )}
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>
-        {showSolution && (
+        {showReviewNav && (
           <ReviewNav
             canPrev={reviewCurrent > 0}
             canNext={reviewCurrent < reviewTotal}

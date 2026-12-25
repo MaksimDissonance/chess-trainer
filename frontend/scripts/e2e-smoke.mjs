@@ -134,8 +134,8 @@ try {
   const initialStatus = `${puzzle.sideToMove === 'black' ? 'Ход чёрных' : 'Ход белых'} — найдите лучшую комбинацию.`;
   assert((await statusText()).trim() === initialStatus, `в начале задачи ожидался текст «${initialStatus}», получили «${(await statusText()).trim()}»`);
   assert((await page.locator('.panel .motif-desc').count()) === 0, 'для «Все приёмы» не должно быть подписи «задачи всех приёмов вперемешку»');
-  assert((await page.locator('.panel .puzzle-toolbar').count()) === 0, 'без ошибки и описания приёма область над статусом должна быть пустой');
   assert((await page.locator('.btn--restart').count()) === 0, 'кнопка перезапуска не должна показываться до ошибки');
+  assert((await page.locator('.panel .review-nav').count()) === 0, 'без сделанных ходов стрелок навигации быть не должно');
 
   // 2. Подсказки ходов: при выборе фигуры появляются серые точки возможных ходов.
   const firstFrom = puzzle.moves[0].slice(0, 2);
@@ -148,7 +148,8 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
 
   // 3. Неверный ход: остаётся на доске (как на chess.com) — фигура на поле назначения,
-  // два поля подсвечены, в углу крестик; в области под фильтрами появляется кнопка перезапуска.
+  // два поля подсвечены, в углу крестик; кнопка перезапуска появляется вместо «Новая задача»,
+  // а сразу после хода появляются стрелки истории «‹» / «›».
   const wrong = wrongMoveFor(puzzle);
   await clickSquare(wrong.from);
   await clickSquare(wrong.to);
@@ -164,20 +165,33 @@ try {
   assert((await page.locator('.wrong-mark').innerText()).trim() === '×', 'крестик ошибочного хода не «×»');
   let stats = await statValues();
   assert(stats[1] === 1, `счётчик ошибок должен стать 1, стал ${stats[1]}`);
-  // Кнопка — только значок, в области между фильтрами и статусом (над статусной карточкой).
+  // Кнопка — только значок «↻», вытянута на всю ширину и заменяет «Новая задача».
   const restartButton = page.getByRole('button', { name: 'Перезапустить задачу' });
   await page.locator('.btn--restart').waitFor({ state: 'visible', timeout: 3000 });
   assert((await restartButton.count()) === 1, 'кнопка «Перезапустить задачу» не появилась после ошибки');
-  assert((await page.locator('.panel .puzzle-toolbar .btn--restart').count()) === 1, 'кнопка перезапуска не в области над статусом');
   assert((await restartButton.innerText()).trim() === '↻', 'кнопка перезапуска должна быть без текста, только значок');
   assert(
-    await page.evaluate(() => {
-      const toolbar = document.querySelector('.panel .puzzle-toolbar');
-      const card = document.querySelector('.panel .status-card');
-      return Boolean(toolbar && card && (toolbar.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
-    }),
-    'кнопка перезапуска должна находиться выше статусной карточки',
+    (await page.locator('.panel__actions > .btn--restart').count()) === 1,
+    'кнопка перезапуска должна быть первой в блоке действий (на месте «Новая задача»)',
   );
+  assert(
+    (await page.getByRole('button', { name: 'Новая задача', exact: true }).count()) === 0,
+    'после ошибки «Новая задача» должна заменяться на «Перезапустить задачу»',
+  );
+  assert(
+    await page.evaluate(() => {
+      const btn = document.querySelector('.panel__actions > .btn--restart');
+      const actions = document.querySelector('.panel__actions');
+      if (!btn || !actions) return false;
+      return Math.abs(btn.getBoundingClientRect().width - actions.getBoundingClientRect().width) < 1.5;
+    }),
+    'кнопка перезапуска должна быть вытянута на всю ширину блока действий',
+  );
+  const navPrev = page.getByRole('button', { name: 'Предыдущий ход', exact: true });
+  const navNext = page.getByRole('button', { name: 'Следующий ход', exact: true });
+  await page.locator('.panel .review-nav').waitFor({ state: 'visible', timeout: 3000 });
+  assert(!(await navPrev.isDisabled()), 'после ошибки «Предыдущий ход» должен быть доступен');
+  assert(await navNext.isDisabled(), 'на последнем ходу «Следующий ход» должен быть недоступен');
   // Фигура останавливается на поле ошибочного хода: через 0.8 с статус всё ещё «Неверно», отката нет.
   await sleep(800);
   assert((await page.locator('.status-card--wrong').count()) === 1, 'после ошибки не должно быть автоматического отката');
@@ -185,7 +199,29 @@ try {
   assert((await page.locator('.wrong-mark').count()) === 1, 'крестик ошибки исчез без перезапуска');
   stats = await statValues();
   assert(stats.join('/') === '0/1/0', `после ошибки статистика должна быть 0/1/0, получили ${stats.join('/')}`);
-  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, появилась кнопка перезапуска`);
+  // Стрелка «назад» показывает позицию до ошибочного хода, «вперёд» возвращает ошибочный ход.
+  await navPrev.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.board-host square.wrong-move').length === 0 &&
+      document.querySelector('.wrong-mark') === null,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await statusText()).includes('Просмотр'), 'при просмотре прошлого хода статус должен сообщать о просмотре');
+  assert((await page.locator('.panel__actions > .btn--restart').count()) === 1, 'кнопка перезапуска должна оставаться доступной при просмотре истории');
+  assert(await navPrev.isDisabled(), 'в начале истории «Предыдущий ход» должен быть недоступен');
+  assert(!(await navNext.isDisabled()), 'в начале истории «Следующий ход» должен быть доступен');
+  await navNext.click();
+  await page.locator('.status-card--wrong').waitFor({ timeout: 3000 });
+  await page.waitForFunction(
+    () => document.querySelectorAll('.board-host square.wrong-move').length === 2,
+    null,
+    { timeout: 3000 },
+  );
+  assert((await page.locator('.wrong-mark').count()) === 1, 'после возврата вперёд крестик ошибки не вернулся');
+  assert(await navNext.isDisabled(), 'после возврата к последнему ходу «Следующий ход» недоступен');
+  log(`неверный ход ${wrong.from}→${wrong.to}: фигура осталась на доске с крестиком, кнопка перезапуска заменила «Новая задача», стрелки ‹/› листают историю`);
 
   // 3a. Перезапуск задачи: та же позиция с начала, без нового запроса и без сброса статистики.
   let unexpectedNextPuzzle = 0;
@@ -205,6 +241,8 @@ try {
   );
   assert((await page.locator('.board-host square.wrong-move').count()) === 0, 'после перезапуска осталась подсветка ошибки');
   assert((await page.locator('.wrong-mark').count()) === 0, 'после перезапуска остался крестик ошибки');
+  assert((await page.locator('.panel .review-nav').count()) === 0, 'после перезапуска стрелки должны исчезнуть');
+  assert(await page.getByRole('button', { name: 'Новая задача', exact: true }).isVisible(), 'после перезапуска должна вернуться кнопка «Новая задача»');
   stats = await statValues();
   assert(stats.join('/') === '0/1/0', `перезапуск не должен менять статистику, получили ${stats.join('/')}`);
   log('перезапуск задачи: позиция в начале, кнопка скрылась, статистика 0/1/0');
@@ -226,6 +264,14 @@ try {
       await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
       assert((await page.locator('.promotion-choice').count()) === 4, 'в оверлее превращения не 4 фигуры');
       await page.getByRole('button', { name: ROLE_LABELS[promotion], exact: true }).click();
+    }
+    if (i === 0) {
+      // Стрелки истории появляются сразу после сделанного хода.
+      await page.locator('.panel .review-nav').waitFor({ state: 'visible', timeout: 3000 });
+      assert(
+        !(await page.getByRole('button', { name: 'Предыдущий ход', exact: true }).isDisabled()),
+        'после первого хода стрелка «назад» должна быть активна',
+      );
     }
     if (i < playerMoves.length - 1) {
       // Сначала ждём «Соперник отвечает…», затем «Продолжайте комбинацию.»:

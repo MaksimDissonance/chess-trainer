@@ -20,7 +20,7 @@ import {
   type RatingRange,
 } from './puzzle/rating';
 import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
-import { reviewPosition } from './puzzle/session';
+import { historyPosition } from './puzzle/session';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -368,14 +368,11 @@ export default function App() {
   const orientation = isTheoryView
     ? theory.ourColor
     : (activeSession?.playerColor ?? 'white');
-  // В решённой задаче или после показа решения можно листать ходы: доска показывает
-  // позицию после reviewStep полуходов (по умолчанию — конечную).
-  const reviewView =
-    !isTheoryView &&
-    activeSession &&
-    (activeSession.phase === 'solved' || activeSession.phase === 'revealed')
-      ? reviewPosition(activeSession, activeRunner.reviewStep)
-      : null;
+  // Доска показывает позицию из истории текущей попытки: по умолчанию — текущую/конечную
+  // (reviewStep = historyLength), а стрелками можно вернуться на ход назад и вперёд.
+  const reviewView = activeSession
+    ? historyPosition(activeSession, activeRunner.reviewStep)
+    : null;
   const boardFen = isTheoryView
     ? theory.fen
     : (activeRunner.revealFrame?.fen ?? reviewView?.fen ?? activeSession?.fen ?? START_FEN);
@@ -383,14 +380,12 @@ export default function App() {
     ? theory.lastMove
     : activeRunner.revealFrame
       ? activeRunner.revealFrame.lastMove
-      : reviewView
-        ? reviewView.lastMove
-        : (activeSession?.lastMove ?? null);
+      : (reviewView?.lastMove ?? null);
   const boardWrongSquares = isTheoryView
     ? theory.wrongSquares
     : activeRunner.revealFrame || activeRunner.revealing
       ? null
-      : (activeSession?.wrongSquares ?? null);
+      : (reviewView?.wrongSquares ?? null);
   const movableColor = isTheoryView
     ? theory.phase === 'our-turn'
       ? theory.ourColor
@@ -399,7 +394,8 @@ export default function App() {
         activeSession.phase === 'player' &&
         !activeRunner.revealFrame &&
         !activeRunner.loading &&
-        !activeRunner.revealing
+        !activeRunner.revealing &&
+        !activeRunner.viewingHistory
       ? activeSession.playerColor
       : undefined;
   const handleBoardMove = isTheoryView ? handleTheoryMove : activeRunner.handleMove;
@@ -501,6 +497,7 @@ export default function App() {
                       onReveal={tactics.handleReveal}
                       onRetry={handleTacticsRetry}
                       reviewStep={tactics.reviewStep}
+                      viewingHistory={tactics.viewingHistory}
                       onReviewSelect={tactics.handleReviewSelect}
                       onReviewPrev={tactics.handleReviewPrev}
                       onReviewNext={tactics.handleReviewNext}
@@ -527,6 +524,7 @@ export default function App() {
                     onReveal={openingRunner.handleReveal}
                     onRetry={handleOpeningsRetry}
                     reviewStep={openingRunner.reviewStep}
+                    viewingHistory={openingRunner.viewingHistory}
                     onReviewSelect={openingRunner.handleReviewSelect}
                     onReviewPrev={openingRunner.handleReviewPrev}
                     onReviewNext={openingRunner.handleReviewNext}

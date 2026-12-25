@@ -3,6 +3,8 @@ import { Chess } from 'chess.js';
 import {
   applyOpponentReply,
   applyPlayerMove,
+  historyLength,
+  historyPosition,
   positionAtPly,
   revealSolution,
   reviewPosition,
@@ -249,5 +251,80 @@ describe('просмотр решения (positionAtPly / reviewPosition)', () 
     expect(solved.solutionSan).toEqual(['Rb8#']);
     expect(reviewPosition(solved, 1)).toEqual({ fen: solved.fen, lastMove: ['b1', 'b8'] });
     expect(reviewPosition(solved, 0)).toEqual({ fen: altMatePuzzle.fen, lastMove: null });
+  });
+});
+
+describe('история ходов текущей попытки (historyLength / historyPosition)', () => {
+  it('в начале задачи история пуста, нулевая позиция — исходная', () => {
+    const state = startSession(comboPuzzle);
+    expect(historyLength(state)).toBe(0);
+    expect(historyPosition(state, 0)).toEqual({
+      fen: comboPuzzle.fen,
+      lastMove: null,
+      wrongSquares: null,
+    });
+  });
+
+  it('после наших ходов и ответов соперника история растёт по полуходам', () => {
+    const afterOur = applyPlayerMove(startSession(comboPuzzle), { from: 'e6', to: 'e7' }).state;
+    expect(historyLength(afterOur)).toBe(1);
+    expect(historyPosition(afterOur, 1)).toEqual({
+      fen: replay(comboPuzzle.fen, ['e6e7']),
+      lastMove: ['e6', 'e7'],
+      wrongSquares: null,
+    });
+    const afterReply = applyOpponentReply(afterOur);
+    expect(historyLength(afterReply)).toBe(2);
+    expect(historyPosition(afterReply, 2)).toEqual({
+      fen: replay(comboPuzzle.fen, ['e6e7', 'b2b1']),
+      lastMove: ['b2', 'b1'],
+      wrongSquares: null,
+    });
+    expect(historyPosition(afterReply, 1)).toEqual({
+      fen: replay(comboPuzzle.fen, ['e6e7']),
+      lastMove: ['e6', 'e7'],
+      wrongSquares: null,
+    });
+    // индекс прижимается к границам истории
+    expect(historyPosition(afterReply, 99)).toEqual(historyPosition(afterReply, 2));
+  });
+
+  it('в фазе wrong ошибочный ход — последний элемент истории, на ранних шагах подсветки ошибки нет', () => {
+    const wrong = applyPlayerMove(startSession(comboPuzzle), { from: 'd3', to: 'd4' }).state;
+    expect(historyLength(wrong)).toBe(1);
+    expect(historyPosition(wrong, 1)).toEqual({
+      fen: replay(comboPuzzle.fen, ['d3d4']),
+      lastMove: null,
+      wrongSquares: ['d3', 'd4'],
+    });
+    expect(historyPosition(wrong, 0)).toEqual({
+      fen: comboPuzzle.fen,
+      lastMove: null,
+      wrongSquares: null,
+    });
+  });
+
+  it('для решённой задачи и показанного решения последний элемент — конечная позиция', () => {
+    const solvedAlt = applyPlayerMove(startSession(altMatePuzzle), { from: 'b1', to: 'b8' }).state;
+    expect(historyLength(solvedAlt)).toBe(1);
+    expect(historyPosition(solvedAlt, 1)).toEqual({
+      fen: solvedAlt.fen,
+      lastMove: ['b1', 'b8'],
+      wrongSquares: null,
+    });
+    expect(historyPosition(solvedAlt, 0)).toEqual({
+      fen: altMatePuzzle.fen,
+      lastMove: null,
+      wrongSquares: null,
+    });
+
+    const revealed = revealSolution(startSession(comboPuzzle)).state;
+    expect(historyLength(revealed)).toBe(5);
+    expect(historyPosition(revealed, 5)).toEqual({
+      fen: revealed.fen,
+      lastMove: revealed.lastMove,
+      wrongSquares: null,
+    });
+    expect(historyPosition(revealed, 2).fen).toBe(replay(comboPuzzle.fen, comboPuzzle.moves.slice(0, 2)));
   });
 });

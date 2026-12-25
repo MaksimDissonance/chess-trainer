@@ -37,7 +37,11 @@ def test_meta_lists_motifs_in_order_with_titles_and_descriptions():
     assert [m["id"] for m in motifs] == EXPECTED_MOTIFS
     for motif in motifs:
         assert motif["title"].strip()
-        assert motif["description"].strip()
+        if motif["id"] == "discoveredAttack":
+            # Подпись «Уходящая фигура открывает линию…» убрана по просьбе пользователя.
+            assert motif["description"] == ""
+        else:
+            assert motif["description"].strip()
 
 
 def test_meta_lists_difficulties_and_any_motif():

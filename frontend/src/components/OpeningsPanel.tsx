@@ -1,6 +1,6 @@
 import type { OpeningsMeta } from '../api';
 import type { RatingRange } from '../puzzle/rating';
-import type { SessionState } from '../puzzle/session';
+import { historyLength, type SessionState } from '../puzzle/session';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
@@ -16,6 +16,7 @@ interface OpeningsPanelProps {
   loadError: string | null;
   stats: Stats;
   reviewStep: number;
+  viewingHistory: boolean;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
   onRange: (range: RatingRange) => void;
@@ -39,6 +40,7 @@ export function OpeningsPanel({
   loadError,
   stats,
   reviewStep,
+  viewingHistory,
   onOpening,
   onSituation,
   onRange,
@@ -53,17 +55,24 @@ export function OpeningsPanel({
   const opening = meta.openings.find((o) => o.id === openingId) ?? meta.openings[0];
   const situation =
     opening?.situations.find((s) => s.id === situationId) ?? opening?.situations[0];
-  const status = buildStatus(session, loading, revealing, loadError);
 
   const phase = session?.phase;
   const isFinished = phase === 'solved' || phase === 'revealed';
   const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
   const canRestart = canRestartPuzzle(session, loading, revealing);
-  const reviewTotal = session?.solutionSan.length ?? 0;
+  const reviewTotal = session ? historyLength(session) : 0;
   const reviewCurrent = Math.max(0, Math.min(reviewTotal, reviewStep));
   const showSolution = session !== null && isFinished && reviewTotal > 0;
+  const showReviewNav = Boolean(session) && !loading && !revealing && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
+  const status =
+    viewingHistory && session && !isFinished
+      ? {
+          tone: 'idle' as const,
+          title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
+        }
+      : buildStatus(session, loading, revealing, loadError);
 
   if (!opening || !situation) return null;
 
@@ -137,22 +146,6 @@ export function OpeningsPanel({
 
       <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
 
-      {canRestart && (
-        <div className="puzzle-toolbar">
-          <button
-            type="button"
-            className="btn btn--restart"
-            aria-label="Перезапустить задачу"
-            title="Перезапустить задачу"
-            onClick={onRestart}
-          >
-            <span className="btn__icon" aria-hidden="true">
-              ↻
-            </span>
-          </button>
-        </div>
-      )}
-
       {loadError && (
         <div className="error-box" role="alert">
           <span>{loadError}</span>
@@ -187,13 +180,27 @@ export function OpeningsPanel({
       </div>
 
       <div className="panel__actions">
-        <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
-          {primaryLabel}
-        </button>
+        {canRestart ? (
+          <button
+            type="button"
+            className="btn btn--restart"
+            aria-label="Перезапустить задачу"
+            title="Перезапустить задачу"
+            onClick={onRestart}
+          >
+            <span className="btn__icon" aria-hidden="true">
+              ↻
+            </span>
+          </button>
+        ) : (
+          <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>
+            {primaryLabel}
+          </button>
+        )}
         <button type="button" className="btn btn--secondary" onClick={onReveal} disabled={!canReveal}>
           Показать решение
         </button>
-        {showSolution && (
+        {showReviewNav && (
           <ReviewNav
             canPrev={reviewCurrent > 0}
             canNext={reviewCurrent < reviewTotal}

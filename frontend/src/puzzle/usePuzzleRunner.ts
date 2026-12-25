@@ -3,6 +3,7 @@ import { describeError, type Puzzle } from '../api';
 import {
   applyOpponentReply,
   applyPlayerMove,
+  historyLength,
   revealSolution,
   startSession,
   type PromoPiece,
@@ -32,8 +33,10 @@ export interface PuzzleRunner {
   revealFrame: RevealFrame | null;
   loadError: string | null;
   stats: Stats;
-  /** Просматриваемый полуход решения (0 — начало задачи, solutionSan.length — конец). */
+  /** Просматриваемый ход истории (0 — начало задачи, historyLength — текущая позиция). */
   reviewStep: number;
+  /** Пользователь отмотал историю назад: доска показывает прошлую позицию, ходы недоступны. */
+  viewingHistory: boolean;
   /** Загрузить задачу явным fetcher'ом (смена фильтров, первый запуск). */
   loadWith: (fetcher: PuzzleFetcher, options?: LoadOptions) => Promise<void>;
   /** Загрузить следующую задачу тем же fetcher'ом, что и в прошлый раз. */
@@ -66,7 +69,8 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   const [loading, setLoading] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const [revealFrame, setRevealFrame] = useState<RevealFrame | null>(null);
-  const [reviewStep, setReviewStep] = useState(0);
+  // Закреплённый шаг истории; null — следовать за текущей позицией задачи.
+  const [reviewPinned, setReviewPinned] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Статистика переживает перезагрузку страницы; сбрасывается в настройках.
   const [stats, setStats] = useState<Stats>(() => loadStats(storageKey));
@@ -107,6 +111,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       clearTimer();
       setRevealFrame(null);
       setRevealing(false);
+      setReviewPinned(null);
 
       const current = sessionRef.current;
       if (
@@ -125,7 +130,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
         if (runId !== runIdRef.current) return;
         recentRef.current = [...recentRef.current, puzzle.id].slice(-RECENT_LIMIT);
         hadMistakeRef.current = false;
-        setReviewStep(0);
+        setReviewPinned(null);
         setSession(startSession(puzzle));
         setLoading(false);
       } catch (error) {
@@ -179,7 +184,6 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       }
 
       // solved
-      setReviewStep(result.state.solutionSan.length);
       setStats((prev) => ({
         ...prev,
         solved: prev.solved + 1,
@@ -198,9 +202,9 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     const runId = ++runIdRef.current;
     const { state: revealed, frames } = revealSolution(current);
     setStats((prev) => (prev.streak === 0 ? prev : { ...prev, streak: 0 }));
+    setReviewPinned(null);
 
     if (frames.length === 0) {
-      setReviewStep(revealed.solutionSan.length);
       setSession(revealed);
       return;
     }
@@ -214,32 +218,43 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       }
       await delay(REVEAL_STEP_MS);
       if (runIdRef.current !== runId) return;
-      setReviewStep(revealed.solutionSan.length);
       setSession(revealed);
       setRevealFrame(null);
       setRevealing(false);
     })();
   }, [clearTimer, loading, revealing]);
 
+  // Навигация по истории текущей попытки (включая просмотр решения и решённую задачу).
   const handleReviewSelect = useCallback((moveIndex: number) => {
     const current = sessionRef.current;
     if (!current || (current.phase !== 'solved' && current.phase !== 'revealed')) return;
-    const total = current.solutionSan.length;
-    setReviewStep(Math.max(0, Math.min(total, moveIndex + 1)));
+    const total = historyLength(current);
+    const next = Math.max(0, Math.min(total, moveIndex + 1));
+    setReviewPinned(next >= total ? null : next);
   }, []);
 
   const handleReviewPrev = useCallback(() => {
     const current = sessionRef.current;
-    if (!current || (current.phase !== 'solved' && current.phase !== 'revealed')) return;
-    const total = current.solutionSan.length;
-    setReviewStep((prev) => Math.max(0, Math.min(total, prev) - 1));
+    if (!current) return;
+    const total = historyLength(current);
+    if (total <= 0) return;
+    setReviewPinned((prev) => {
+      const from = prev === null ? total : Math.min(Math.max(0, prev), total);
+      const next = Math.max(0, from - 1);
+      return next >= total ? null : next;
+    });
   }, []);
 
   const handleReviewNext = useCallback(() => {
     const current = sessionRef.current;
-    if (!current || (current.phase !== 'solved' && current.phase !== 'revealed')) return;
-    const total = current.solutionSan.length;
-    setReviewStep((prev) => Math.min(total, Math.max(0, prev) + 1));
+    if (!current) return;
+    const total = historyLength(current);
+    if (total <= 0) return;
+    setReviewPinned((prev) => {
+      if (prev === null) return null;
+      const next = Math.min(total, Math.min(Math.max(0, prev), total) + 1);
+      return next >= total ? null : next;
+    });
   }, []);
 
   const restart = useCallback(() => {
@@ -250,7 +265,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     runIdRef.current += 1;
     setRevealing(false);
     setRevealFrame(null);
-    setReviewStep(0);
+    setReviewPinned(null);
     const next = startSession(current.puzzle);
     sessionRef.current = next;
     setSession(next);
@@ -262,6 +277,11 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     setStats({ ...EMPTY_STATS });
   }, []);
 
+  const reviewTotal = session ? historyLength(session) : 0;
+  const reviewStep =
+    reviewPinned === null ? reviewTotal : Math.min(Math.max(0, reviewPinned), reviewTotal);
+  const viewingHistory = reviewPinned !== null && reviewStep < reviewTotal;
+
   return {
     session,
     loading,
@@ -270,6 +290,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     loadError,
     stats,
     reviewStep,
+    viewingHistory,
     loadWith,
     reload,
     handleMove,

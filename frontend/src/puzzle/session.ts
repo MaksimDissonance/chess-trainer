@@ -185,6 +185,40 @@ export function reviewPosition(
   return positionAtPly(state, Math.max(0, step));
 }
 
+/** Длина истории ходов текущей попытки (ошибочный ход в фазе wrong — тоже ход). */
+export function historyLength(state: SessionState): number {
+  return state.phase === 'wrong' ? state.solutionSan.length + 1 : state.solutionSan.length;
+}
+
+export interface HistoryPosition {
+  fen: string;
+  lastMove: [string, string] | null;
+  /** Подсветка ошибочного хода — только когда показана позиция после него. */
+  wrongSquares: [string, string] | null;
+}
+
+/**
+ * Позиция истории текущей попытки: index от 0 (начало задачи) до historyLength(state)
+ * (текущая/конечная позиция). В фазе wrong последний элемент — позиция после ошибочного хода;
+ * на более ранних шагах подсветка ошибки скрыта.
+ */
+export function historyPosition(state: SessionState, index: number): HistoryPosition {
+  const total = historyLength(state);
+  const k = Math.max(0, Math.min(total, index));
+  if (state.phase === 'wrong') {
+    if (k >= total) {
+      return { fen: state.fen, lastMove: null, wrongSquares: state.wrongSquares };
+    }
+    return { ...positionAtPly(state, k), wrongSquares: null };
+  }
+  if (state.phase === 'solved' || state.phase === 'revealed') {
+    if (k >= total) return { fen: state.fen, lastMove: state.lastMove, wrongSquares: null };
+    return { ...positionAtPly(state, k), wrongSquares: null };
+  }
+  // player / opponent / loading: позиция после k сыгранных полуходов решения
+  return { ...positionAtPly(state, k), wrongSquares: null };
+}
+
 export function revealSolution(state: SessionState): {
   state: SessionState;
   frames: RevealFrame[];
