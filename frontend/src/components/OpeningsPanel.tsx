@@ -323,6 +323,7 @@ export function OpeningsPanel({
             <span className="btn__icon" aria-hidden="true">
               ↻
             </span>
+            <span>Перезапустить задачу</span>
           </button>
         ) : (
           <button type="button" className="btn btn--primary" onClick={onNew} disabled={loading}>

@@ -780,11 +780,12 @@ button {
   background: var(--surface-hover);
 }
 
-/* Красная кнопка перезапуска: вытянута на всю ширину, без текста, только значок «↻» слева. */
+/* Красная кнопка перезапуска: вытянута на всю ширину, значок «↻» и текст «Перезапустить задачу». */
 .btn--restart {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
   padding: 12px 16px;
   background: #d9534f;

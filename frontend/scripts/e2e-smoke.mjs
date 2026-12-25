@@ -165,11 +165,14 @@ try {
   assert((await page.locator('.wrong-mark').innerText()).trim() === '×', 'крестик ошибочного хода не «×»');
   let stats = await statValues();
   assert(stats[1] === 1, `счётчик ошибок должен стать 1, стал ${stats[1]}`);
-  // Кнопка — только значок «↻», вытянута на всю ширину и заменяет «Новая задача».
+  // Кнопка — значок «↻» и текст «Перезапустить задачу», вытянута на всю ширину и заменяет «Новая задача».
   const restartButton = page.getByRole('button', { name: 'Перезапустить задачу' });
   await page.locator('.btn--restart').waitFor({ state: 'visible', timeout: 3000 });
   assert((await restartButton.count()) === 1, 'кнопка «Перезапустить задачу» не появилась после ошибки');
-  assert((await restartButton.innerText()).trim() === '↻', 'кнопка перезапуска должна быть без текста, только значок');
+  assert(
+    (await restartButton.innerText()).replace(/\s+/g, ' ').trim() === '↻ Перезапустить задачу',
+    `кнопка перезапуска должна содержать значок «↻» и текст «Перезапустить задачу», получили «${(await restartButton.innerText()).trim()}»`,
+  );
   assert(
     (await page.locator('.panel__actions > .btn--restart').count()) === 1,
     'кнопка перезапуска должна быть первой в блоке действий (на месте «Новая задача»)',
@@ -923,7 +926,7 @@ try {
 
   // Неверный ход в теории — та же механика, что в задачах: фигура остаётся на доске
   // с крестиком и подсветкой, ходы заблокированы, вместо «Начать заново» появляется
-  // красная кнопка «Перезапустить задачу» (только «↻»), а стрелки листают попытку.
+  // красная кнопка «Перезапустить задачу» (значок «↻» + текст), а стрелки листают попытку.
   await clickSquare('c7');
   await clickSquare('c5');
   await page.locator('.panel--theory .status-card--wrong').waitFor({ timeout: 3000 });
@@ -944,7 +947,10 @@ try {
     (await page.locator('.panel--theory').getByRole('button', { name: 'Перезапустить задачу' }).count()) === 1,
     'в теории нет кнопки «Перезапустить задачу» после ошибки',
   );
-  assert((await theoryRestart.innerText()).trim() === '↻', 'кнопка перезапуска в теории должна быть только со значком «↻»');
+  assert(
+    (await theoryRestart.innerText()).replace(/\s+/g, ' ').trim() === '↻ Перезапустить задачу',
+    `кнопка перезапуска в теории должна содержать значок «↻» и текст «Перезапустить задачу», получили «${(await theoryRestart.innerText()).trim()}»`,
+  );
   assert((await theoryActionsButton('Начать заново').count()) === 0, 'в теории после ошибки «Начать заново» должна заменяться перезапуском');
   assert(
     await page.evaluate(() => {
@@ -1009,7 +1015,7 @@ try {
   assert((await boardSnapshot()) === theoryRootSnapshot, 'после перезапуска теории позиция не вернулась к началу');
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/0/1', `перезапуск теории не должен менять статистику, получили ${theoryStats.join('/')}`);
-  log('неверный ход в теории: крестик и подсветка без отката, кнопка «↻» на всю ширину, стрелки листают историю');
+  log('неверный ход в теории: крестик и подсветка без отката, кнопка «↻ Перезапустить задачу» на всю ширину, стрелки листают историю');
 
   // Клик по названию хода в подсказке показывает позицию после него; стрелки листают просмотр.
   const hintBestLink = page.locator('.panel--theory .theory-hint__move--best .theory-hint__san .move-link');
@@ -1207,7 +1213,7 @@ try {
   assert((await boardSnapshot()) === lineRootSnapshot, 'перезапуск линии не вернул корневую позицию');
   theoryStats = await statValues();
   assert(theoryStats.join('/') === '0/2/2', 'перезапуск линии не должен менять статистику теории');
-  log('неверный ход в линии: крестик на доске, кнопка «↻», без отката; перезапуск возвращает линию к началу');
+  log('неверный ход в линии: крестик на доске, кнопка «↻ Перезапустить задачу», без отката; перезапуск возвращает линию к началу');
 
   await playTheoryLine(londonMain);
   assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'нет сообщения «Линия пройдена»');

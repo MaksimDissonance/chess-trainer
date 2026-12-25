@@ -383,6 +383,7 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
             <span className="btn__icon" aria-hidden="true">
               ↻
             </span>
+            <span>Перезапустить задачу</span>
           </button>
         ) : (
           <button
