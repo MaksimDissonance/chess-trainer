@@ -192,6 +192,9 @@ def test_live_evaluator_cache_race_and_errors(monkeypatch, tmp_path):
     # Терминальная позиция — без движка.
     mate = evaluator.evaluate(CHECKMATE_FEN)
     assert mate.win == 0.0 and mate.mate == 0
+    # Невозможная позиция (король под шахом не в свой ход) — нейтральная оценка без движка.
+    illegal = evaluator.evaluate("7k/5KP1/8/8/8/8/8/8 w - - 0 1")
+    assert illegal == EvalScore(cp=0, mate=None, win=50.0)
     assert len(FakeRunner.analyse_calls) == 1
 
     with pytest.raises(InvalidFenError):

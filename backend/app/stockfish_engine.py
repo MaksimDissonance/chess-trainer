@@ -200,6 +200,10 @@ class LiveEvaluator:
                 self._cache.move_to_end(key)
                 return cached
 
+            # Некорректная (невозможная) позиция — нейтральная оценка без движка.
+            if not board.is_valid():
+                return self._remember(key, EvalScore(cp=0, mate=None, win=50.0))
+
             terminal = terminal_eval(board)
             if terminal is not None:
                 return self._remember(key, terminal)
