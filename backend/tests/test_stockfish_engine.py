@@ -200,6 +200,18 @@ def test_live_evaluator_cache_race_and_errors(monkeypatch, tmp_path):
     with pytest.raises(InvalidFenError):
         evaluator.evaluate("bad fen")
 
+    # Лучший ход для продолжения варианта: движок возвращает ход, SAN и FEN после него.
+    evaluator._cache.clear()
+    FakeRunner.analyse_calls = []
+    move = evaluator.best_move("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 250)
+    assert move.best_uci == "e2e4" and move.best_san == "e4"
+    assert move.fen_after.startswith("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b")
+    assert FakeRunner.analyse_calls[-1][1] == 250
+    with pytest.raises(InvalidFenError, match="завершена"):
+        evaluator.best_move(CHECKMATE_FEN, 100)
+    with pytest.raises(InvalidFenError):
+        evaluator.best_move("bad fen", 100)
+
     monkeypatch.setattr(stockfish_engine, "find_stockfish", lambda _explicit=None: None)
     evaluator2 = LiveEvaluator(explicit_path=None)
     with pytest.raises(EngineUnavailableError):

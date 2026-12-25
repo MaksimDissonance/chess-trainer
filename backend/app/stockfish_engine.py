@@ -35,6 +35,13 @@ class EngineLine:
 
 
 @dataclass(frozen=True)
+class EngineMove:
+    best_uci: str
+    best_san: str
+    fen_after: str
+
+
+@dataclass(frozen=True)
 class EngineStatus:
     available: bool
     path: str | None
@@ -188,6 +195,13 @@ class LiveEvaluator:
             self._runner = None
             self._runner_path = None
 
+    def _runner_for(self, path: Path) -> StockfishRunner:
+        if self._runner is None or self._runner_path != str(path):
+            self._close_runner()
+            self._runner = StockfishRunner(path)
+            self._runner_path = str(path)
+        return self._runner
+
     def evaluate(self, fen: str) -> EvalScore:
         try:
             board = chess.Board(fen)
@@ -212,11 +226,7 @@ class LiveEvaluator:
             if path is None:
                 raise EngineUnavailableError(_stockfish_hint())
             try:
-                if self._runner is None or self._runner_path != str(path):
-                    self._close_runner()
-                    self._runner = StockfishRunner(path)
-                    self._runner_path = str(path)
-                lines = self._runner.analyse(key, self._movetime_ms, multipv=1)
+                lines = self._runner_for(path).analyse(key, self._movetime_ms, multipv=1)
             except EngineUnavailableError:
                 self._close_runner()
                 raise
@@ -226,6 +236,40 @@ class LiveEvaluator:
             if not lines:
                 raise EngineUnavailableError("Stockfish не вернул оценку позиции")
             return self._remember(key, lines[0].score)
+
+    def best_move(self, fen: str, movetime_ms: int = 300) -> EngineMove:
+        """Лучший ход Stockfish из позиции (для продолжения варианта в тренировке)."""
+        try:
+            board = chess.Board(fen)
+        except ValueError as exc:
+            raise InvalidFenError(f"Некорректный FEN: {exc}") from exc
+        if not board.is_valid():
+            raise InvalidFenError("Некорректная позиция")
+        if board.is_game_over() or not any(board.legal_moves):
+            raise InvalidFenError("Партия уже завершена — ходов больше нет")
+        with self._lock:
+            path = find_stockfish(self._explicit_path)
+            if path is None:
+                raise EngineUnavailableError(_stockfish_hint())
+            try:
+                lines = self._runner_for(path).analyse(board.fen(), movetime_ms, multipv=1)
+            except EngineUnavailableError:
+                self._close_runner()
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._close_runner()
+                raise EngineUnavailableError(f"Ошибка Stockfish: {exc}") from exc
+            if not lines or not lines[0].pv_uci:
+                raise EngineUnavailableError("Stockfish не вернул ход")
+            try:
+                move = chess.Move.from_uci(lines[0].pv_uci[0])
+                if move not in board.legal_moves:
+                    raise ValueError("нелегальный ход")
+                san = board.san(move)
+                board.push(move)
+            except ValueError as exc:
+                raise EngineUnavailableError(f"Stockfish вернул некорректный ход: {exc}") from exc
+            return EngineMove(best_uci=move.uci(), best_san=san, fen_after=board.fen())
 
     def close(self) -> None:
         with self._lock:

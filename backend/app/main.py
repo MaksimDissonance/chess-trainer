@@ -42,6 +42,7 @@ from .puzzle_service import (
 from .schemas import (
     AnyMotifOut,
     DifficultyOut,
+    EngineMoveOut,
     EngineStatusOut,
     EvalOut,
     GameAnalyzeIn,
@@ -467,6 +468,24 @@ def create_app(
         except EngineUnavailableError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return EvalOut(fen=fen, cp=score.cp, mate=score.mate, win=score.win)
+
+    @application.get("/api/engine/move", response_model=EngineMoveOut)
+    def engine_best_move(fen: str = "", movetime_ms: int = 300) -> EngineMoveOut:
+        if not fen.strip():
+            raise HTTPException(status_code=422, detail="Не указан FEN позиции")
+        if not (100 <= movetime_ms <= 5000):
+            raise HTTPException(
+                status_code=422, detail="Время на ход должно быть от 100 до 5000 мс"
+            )
+        try:
+            move = application.state.live_evaluator.best_move(fen, movetime_ms)
+        except InvalidFenError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except EngineUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return EngineMoveOut(
+            best_uci=move.best_uci, best_san=move.best_san, fen_after=move.fen_after
+        )
 
     return application
 

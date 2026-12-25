@@ -11,6 +11,7 @@ from app.game_analysis import GameAnalysisManager
 from app.main import create_app
 from app.stockfish_engine import (
     EngineLine,
+    EngineMove,
     EngineStatus,
     EngineUnavailableError,
     InvalidFenError,
@@ -89,16 +90,29 @@ class GatedRunner(ScriptedRunner):
 
 
 class FakeEvaluator:
-    def __init__(self, result=None, error=None):
+    def __init__(self, result=None, error=None, move=None, move_error=None):
         self.result = result or EvalScore(cp=42, mate=None, win=54.5)
         self.error = error
         self.calls = []
+        self.move = move or EngineMove(
+            best_uci="e2e4",
+            best_san="e4",
+            fen_after="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+        )
+        self.move_error = move_error
+        self.move_calls = []
 
     def evaluate(self, fen):
         self.calls.append(fen)
         if self.error is not None:
             raise self.error
         return self.result
+
+    def best_move(self, fen, movetime_ms=300):
+        self.move_calls.append((fen, movetime_ms))
+        if self.move_error is not None:
+            raise self.move_error
+        return self.move
 
 
 def make_client(tmp_path, runner_factory=None, evaluator=None):
@@ -333,3 +347,47 @@ def test_eval_endpoint(tmp_path):
         assert "нет движка" in response.json()["detail"]
     finally:
         missing_manager.close()
+
+
+def test_engine_move_endpoint(tmp_path):
+    evaluator = FakeEvaluator()
+    client, manager = make_client(
+        tmp_path, runner_factory=lambda _p: ScriptedRunner([]), evaluator=evaluator
+    )
+    try:
+        response = client.get("/api/engine/move", params={"fen": chess.STARTING_FEN, "movetime_ms": 350})
+        assert response.status_code == 200
+        assert response.json() == {
+            "bestUci": "e2e4",
+            "bestSan": "e4",
+            "fenAfter": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+        }
+        assert evaluator.move_calls == [(chess.STARTING_FEN, 350)]
+        assert client.get("/api/engine/move").status_code == 422
+        assert client.get("/api/engine/move", params={"fen": chess.STARTING_FEN, "movetime_ms": 50}).status_code == 422
+    finally:
+        manager.close()
+
+    bad_client, bad_manager = make_client(
+        tmp_path,
+        runner_factory=lambda _p: ScriptedRunner([]),
+        evaluator=FakeEvaluator(move_error=InvalidFenError("Партия уже завершена")),
+    )
+    try:
+        response = bad_client.get("/api/engine/move", params={"fen": chess.STARTING_FEN})
+        assert response.status_code == 422
+        assert "завершена" in response.json()["detail"]
+    finally:
+        bad_manager.close()
+
+    down_client, down_manager = make_client(
+        tmp_path,
+        runner_factory=lambda _p: ScriptedRunner([]),
+        evaluator=FakeEvaluator(move_error=EngineUnavailableError("нет движка")),
+    )
+    try:
+        response = down_client.get("/api/engine/move", params={"fen": chess.STARTING_FEN})
+        assert response.status_code == 503
+        assert "нет движка" in response.json()["detail"]
+    finally:
+        down_manager.close()

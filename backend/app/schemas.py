@@ -152,6 +152,12 @@ class EvalOut(ApiModel):
     win: float
 
 
+class EngineMoveOut(ApiModel):
+    best_uci: str
+    best_san: str
+    fen_after: str
+
+
 class GameCountsOut(ApiModel):
     inaccuracy: int = 0
     mistake: int = 0
