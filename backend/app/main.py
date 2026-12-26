@@ -6,18 +6,28 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 
+from .adaptive import choose_adaptive_opening, choose_adaptive_tactics
 from .config import (
     ANY_MOTIF,
     ANY_MOTIF_TITLE,
     DIFFICULTIES,
     DIFFICULTY_BY_ID,
     MAX_EXCLUDE,
+    MAX_RATING,
+    MIN_RATING,
     MOTIF_IDS,
     MOTIFS,
     difficulty_for_range,
     validate_rating_range,
 )
 from .db import PuzzleDBError, connect, default_db_path
+from .profile_db import connect_profile, default_profile_db_path
+from .profile_service import (
+    get_profile,
+    record_attempt as record_profile_attempt,
+    reset_profile,
+    set_chess_com_rating,
+)
 from .evaluation import validate_settings
 from .game_analysis import GameAnalysisManager
 from .game_db import connect_games, default_games_db_path
@@ -41,6 +51,8 @@ from .puzzle_service import (
 )
 from .schemas import (
     AnyMotifOut,
+    AttemptIn,
+    AttemptResultOut,
     DifficultyOut,
     EngineMoveOut,
     EngineStatusOut,
@@ -61,6 +73,8 @@ from .schemas import (
     OpeningOut,
     OpeningPuzzleOut,
     OpeningsOut,
+    ProfileOut,
+    ProfileSettingsIn,
     PuzzleOut,
     SituationOut,
     SkippedGameOut,
@@ -137,6 +151,7 @@ def create_app(
     db_path: Path | None = None,
     book_path: Path | None = None,
     games_db_path: Path | None = None,
+    profile_db_path: Path | None = None,
     game_manager: GameAnalysisManager | None = None,
     live_evaluator: LiveEvaluator | None = None,
 ) -> FastAPI:
@@ -145,6 +160,9 @@ def create_app(
     application.state.book_path = book_path or default_book_path()
     application.state.games_db_path = (
         Path(games_db_path) if games_db_path is not None else default_games_db_path()
+    )
+    application.state.profile_db_path = (
+        Path(profile_db_path) if profile_db_path is not None else default_profile_db_path()
     )
     application.state.game_manager = game_manager or GameAnalysisManager(
         application.state.games_db_path
@@ -170,6 +188,15 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail=f"База партий повреждена или недоступна ({exc}).",
+            ) from exc
+
+    def open_profile():
+        try:
+            return connect_profile(application.state.profile_db_path)
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"База профиля повреждена или недоступна ({exc}).",
             ) from exc
 
     def games_unavailable(exc: sqlite3.Error) -> HTTPException:
@@ -202,12 +229,35 @@ def create_app(
         exclude: str = "",
         min_rating: int | None = None,
         max_rating: int | None = None,
+        adaptive: bool = False,
     ) -> PuzzleOut:
         if motif != ANY_MOTIF and motif not in MOTIF_IDS:
             raise HTTPException(status_code=422, detail=f"Неизвестный приём: {motif}")
         _validate_difficulty(difficulty)
         exclude_ids = _parse_exclude(exclude)
         rating_range = _parse_rating_range(min_rating, max_rating)
+
+        if adaptive:
+            con = open_db()
+            with closing(con):
+                pcon = open_profile()
+                with closing(pcon):
+                    row, chosen, target = choose_adaptive_tactics(
+                        con, pcon, motif, exclude_ids, random.Random()
+                    )
+                if row is None:
+                    raise HTTPException(
+                        status_code=404, detail="Нет задач для выбранных параметров"
+                    )
+                lo = max(MIN_RATING, target - 200)
+                hi = min(MAX_RATING, target + 200)
+                difficulty_out = difficulty_for_range(lo, hi)
+                try:
+                    return build_puzzle(row, chosen, difficulty_out)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"
+                    ) from exc
 
         con = open_db()
         with closing(con):
@@ -226,6 +276,56 @@ def create_app(
                 raise HTTPException(
                     status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"
                 ) from exc
+
+    # ---------- Профиль: рейтинг тренажёра и время решения ----------
+
+    @application.get("/api/profile", response_model=ProfileOut)
+    def profile_get() -> ProfileOut:
+        con = open_profile()
+        try:
+            with closing(con):
+                return get_profile(con)
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503, detail=f"База профиля повреждена или недоступна ({exc})."
+            ) from exc
+
+    @application.put("/api/profile", response_model=ProfileOut)
+    def profile_put(payload: ProfileSettingsIn) -> ProfileOut:
+        con = open_profile()
+        try:
+            with closing(con):
+                return set_chess_com_rating(con, payload.chess_com_rating)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503, detail=f"База профиля повреждена или недоступна ({exc})."
+            ) from exc
+
+    @application.post("/api/profile/attempt", response_model=AttemptResultOut)
+    def profile_attempt(payload: AttemptIn) -> AttemptResultOut:
+        con = open_profile()
+        try:
+            with closing(con):
+                return record_profile_attempt(con, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503, detail=f"База профиля повреждена или недоступна ({exc})."
+            ) from exc
+
+    @application.post("/api/profile/reset", response_model=ProfileOut)
+    def profile_reset() -> ProfileOut:
+        con = open_profile()
+        try:
+            with closing(con):
+                return reset_profile(con)
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503, detail=f"База профиля повреждена или недоступна ({exc})."
+            ) from exc
 
     @application.get("/api/openings", response_model=OpeningsOut)
     def openings(
@@ -288,6 +388,7 @@ def create_app(
         exclude: str = "",
         min_rating: int | None = None,
         max_rating: int | None = None,
+        adaptive: bool = False,
     ) -> OpeningPuzzleOut:
         if opening not in OPENING_BY_ID:
             raise HTTPException(status_code=422, detail=f"Неизвестный дебют: {opening}")
@@ -298,6 +399,27 @@ def create_app(
         _validate_difficulty(difficulty)
         exclude_ids = _parse_exclude(exclude)
         rating_range = _parse_rating_range(min_rating, max_rating)
+
+        if adaptive:
+            con = open_db()
+            with closing(con):
+                pcon = open_profile()
+                with closing(pcon):
+                    row, target = choose_adaptive_opening(
+                        con, pcon, opening, situation, exclude_ids, random.Random()
+                    )
+                if row is None:
+                    raise HTTPException(
+                        status_code=404, detail="Нет задач для выбранных параметров"
+                    )
+                lo = max(MIN_RATING, target - 200)
+                hi = min(MAX_RATING, target + 200)
+                try:
+                    return build_opening_puzzle(row, opening, situation, difficulty_for_range(lo, hi))
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"
+                    ) from exc
 
         con = open_db()
         with closing(con):

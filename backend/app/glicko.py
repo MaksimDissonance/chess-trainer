@@ -13,6 +13,10 @@ SCALE = 173.7178
 INITIAL_RATING = 1500.0
 INITIAL_RD = 350.0
 INITIAL_VOLATILITY = 0.06
+# Потолок волатильности: без него один ответ на задачу с рейтингом сильно выше
+# текущего разгоняет Glicko-2 до скачка рейтинга на сотни пунктов за раз.
+MAX_VOLATILITY = 0.12
+MIN_VOLATILITY = 0.03
 MIN_RD = 30.0
 MAX_RD = 350.0
 MIN_RATING = 100.0
@@ -90,6 +94,7 @@ def update_rating(
         f_b = f_c
 
     sigma_new = math.exp(big_a / 2.0)
+    sigma_new = min(MAX_VOLATILITY, max(MIN_VOLATILITY, sigma_new))
     phi_star = math.sqrt(phi * phi + sigma_new * sigma_new)
     phi_new = 1.0 / math.sqrt(1.0 / (phi_star * phi_star) + 1.0 / variance)
     mu_new = mu + phi_new * phi_new * g * (score - expected)
@@ -126,7 +131,3 @@ def time_target_shift(avg_ms: float | None) -> int:
     if avg_ms > 60_000:
         return -50
     return 0
-
-
-def time_target_shift_for_category(avg_ms: float | None) -> int:
-    return time_target_shift(avg_ms)

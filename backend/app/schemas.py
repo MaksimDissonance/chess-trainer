@@ -254,3 +254,43 @@ class GameMistakesOut(ApiModel):
 
 class GameDeletedOut(ApiModel):
     deleted: bool
+
+
+# ---------- Профиль: рейтинг тренажёра и время решения ----------
+
+
+class ProfileCategoryOut(ApiModel):
+    key: str
+    title: str
+    rated: bool
+    rating: int
+    rd: int
+    attempts: int
+    solved: int
+    avg_time_ms: int | None = None
+    last_duration_ms: int | None = None
+
+
+class ProfileOut(ApiModel):
+    chess_com_rating: int
+    total_attempts: int
+    categories: list[ProfileCategoryOut]
+
+
+class ProfileSettingsIn(ApiModel):
+    chess_com_rating: int
+
+
+class AttemptIn(ApiModel):
+    kind: str
+    result: str
+    duration_ms: int
+    puzzle_id: str | None = None
+    puzzle_rating: int | None = None
+    motif: str | None = None
+    opening_id: str | None = None
+
+
+class AttemptResultOut(ApiModel):
+    profile: ProfileOut
+    score: float

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import math
 import random
 import sqlite3
 from collections.abc import Callable
 
 import chess
 
-from .config import ANY_MOTIF, MOTIF_IDS, MOTIFS
+from .config import ANY_MOTIF, MAX_RATING, MIN_RATING, MOTIF_IDS, MOTIFS
 from .openings import OPENING_BY_ID, get_situation, situation_key
 from .schemas import OpeningPuzzleOut, PuzzleOut
 
@@ -250,6 +251,149 @@ def pick_opening_puzzle_by_rating(
         ).fetchone()
 
     return _pick_by_rating(count_rows, fetch_at, exclude, rng)
+
+
+ADAPTIVE_WINDOW = 200
+ADAPTIVE_SIGMA = 80.0
+
+
+def _pick_near_rating(
+    count_rows: list[tuple[int, int]],
+    target: float,
+    fetch_at: Callable[[int, int], sqlite3.Row | None],
+    exclude: set[str],
+    rng: random.Random | None,
+    sigma: float,
+    allow_excluded: bool = False,
+) -> sqlite3.Row | None:
+    """Случайный рейтинг с гауссовым весом вокруг цели и случайная задача внутри рейтинга."""
+    if not count_rows:
+        return None
+    rng = rng or random
+    weights = [n * math.exp(-0.5 * ((r - target) / sigma) ** 2) for r, n in count_rows]
+    if sum(weights) <= 0:
+        weights = [float(n) for _, n in count_rows]
+    for _ in range(3):
+        rating, n = rng.choices(count_rows, weights=weights, k=1)[0]
+        for _ in range(min(n, 20)):
+            row = fetch_at(rating, rng.randrange(n))
+            if row is not None and row["id"] not in exclude:
+                return row
+        if n <= 200:
+            for seq in range(n):
+                row = fetch_at(rating, seq)
+                if row is not None and row["id"] not in exclude:
+                    return row
+    result = _pick_by_rating(count_rows, fetch_at, exclude, rng)
+    if result is None:
+        return None
+    if result["id"] in exclude and not allow_excluded:
+        return None
+    return result
+
+
+def _pick_near_rating_with_fallback(
+    fetch_rows: Callable[[int, int], list[tuple[int, int]]],
+    target: float,
+    fetch_at: Callable[[int, int], sqlite3.Row | None],
+    exclude: set[str],
+    rng: random.Random | None,
+    sigma: float,
+    window: int,
+    allow_excluded: bool,
+) -> sqlite3.Row | None:
+    lo = max(MIN_RATING, int(target) - window)
+    hi = min(MAX_RATING, int(target) + window)
+    window_rows = fetch_rows(lo, hi)
+    if window_rows:
+        row = _pick_near_rating(window_rows, target, fetch_at, exclude, rng, sigma)
+        if row is not None:
+            return row
+    full_rows = fetch_rows(MIN_RATING, MAX_RATING)
+    if full_rows and full_rows != window_rows:
+        row = _pick_near_rating(full_rows, target, fetch_at, exclude, rng, sigma)
+        if row is not None:
+            return row
+    elif window_rows and not full_rows:
+        return None
+    if allow_excluded and full_rows:
+        return _pick_near_rating(
+            full_rows, target, fetch_at, exclude, rng, sigma, allow_excluded=True
+        )
+    return None
+
+
+def pick_puzzle_near_rating(
+    con: sqlite3.Connection,
+    motif: str,
+    target: float,
+    exclude: set[str],
+    rng: random.Random | None = None,
+    sigma: float = ADAPTIVE_SIGMA,
+    window: int = ADAPTIVE_WINDOW,
+    allow_excluded: bool = False,
+) -> sqlite3.Row | None:
+    """Задача тактики около target: рейтинги в окне ±window, вес по близости к цели."""
+
+    def fetch_at(rating: int, seq: int) -> sqlite3.Row | None:
+        return con.execute(
+            f"""
+            SELECT {_PUZZLE_COLUMNS}
+            FROM rating_index t
+            JOIN puzzles p ON p.id = t.puzzle_id
+            WHERE t.motif = ? AND t.rating = ? AND t.seq = ?
+            """,
+            (motif, rating, seq),
+        ).fetchone()
+
+    return _pick_near_rating_with_fallback(
+        lambda lo, hi: _rating_count_rows(con, "rating_counts", "motif", motif, lo, hi),
+        target,
+        fetch_at,
+        exclude,
+        rng,
+        sigma,
+        window,
+        allow_excluded,
+    )
+
+
+def pick_opening_puzzle_near_rating(
+    con: sqlite3.Connection,
+    opening_id: str,
+    situation_id: str,
+    target: float,
+    exclude: set[str],
+    rng: random.Random | None = None,
+    sigma: float = ADAPTIVE_SIGMA,
+    window: int = ADAPTIVE_WINDOW,
+    allow_excluded: bool = False,
+) -> sqlite3.Row | None:
+    key = situation_key(opening_id, situation_id)
+
+    def fetch_at(rating: int, seq: int) -> sqlite3.Row | None:
+        return con.execute(
+            f"""
+            SELECT {_PUZZLE_COLUMNS}
+            FROM opening_rating_index t
+            JOIN puzzles p ON p.id = t.puzzle_id
+            WHERE t.situation = ? AND t.rating = ? AND t.seq = ?
+            """,
+            (key, rating, seq),
+        ).fetchone()
+
+    return _pick_near_rating_with_fallback(
+        lambda lo, hi: _rating_count_rows(
+            con, "opening_rating_counts", "situation", key, lo, hi
+        ),
+        target,
+        fetch_at,
+        exclude,
+        rng,
+        sigma,
+        window,
+        allow_excluded,
+    )
 
 
 def count_opening_puzzles_in_range(

@@ -47,6 +47,17 @@ def test_loss_against_stronger_puzzle_drops_less():
     assert harder.rating > same.rating
 
 
+def test_extreme_upset_after_loss_streak_does_not_explode():
+    state = GlickoRating.initial(1200)
+    for _ in range(30):
+        state = update_rating(state, 900, 0.0)
+    assert state.rating < 500
+    updated = update_rating(state, 1500, 1.0)
+    assert state.rating < updated.rating < state.rating + 150
+    assert updated.rd < 200
+    assert updated.volatility <= 0.12
+
+
 def test_rating_stays_within_bounds():
     high = GlickoRating.initial(3490)
     assert update_rating(high, 400, 1.0).rating <= 3500
