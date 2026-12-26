@@ -750,6 +750,30 @@ try {
   await clickSquare('f1');
   await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
   log('подсказки как в видео: слон f1 — 5 точек, кольцо на g2');
+  // Регрессия: после хода и ответа соперника (когда тикает таймер и история пересчитывается)
+  // выделение фигуры не должно сбрасываться, пока игрок выбирает следующий ход.
+  await clickSquare('f1');
+  await clickSquare('b5');
+  await page.waitForFunction(
+    () => (document.querySelector('.status-text')?.textContent ?? '').includes('Продолжайте'),
+    null,
+    { timeout: 5000 },
+  );
+  await sleep(500);
+  await clickSquare('b1');
+  await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length > 0, null, { timeout: 3000 });
+  await sleep(700);
+  assert(
+    (await page.locator('.board-host square.selected').count()) === 1,
+    'выделение фигуры сбросилось после ответа соперника (таймер/рендер)',
+  );
+  assert(
+    (await page.locator('.board-host square.move-dest').count()) > 0,
+    'подсказки ходов пропали после ответа соперника',
+  );
+  await clickSquare('b1');
+  await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
+  log('после хода и ответа соперника выделение фигуры и подсказки не сбрасываются, пока идёт таймер');
   // Снимаем мок, чтобы дальнейшие шаги (сброс настроек) ходили в реальный backend.
   await page.unroute('**/api/puzzles/next*');
 

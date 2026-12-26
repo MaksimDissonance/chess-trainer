@@ -157,6 +157,15 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Зависимости эффекта — примитивы, а не массивы lastMove/wrongSquares: родитель
+  // (например, historyPosition) может создавать новый кортеж на каждый рендер, а рендеры
+  // идут на каждом тике таймера. С массивами эффект запускался каждые 200 мс, сбрасывал
+  // выделение фигуры (selectSquare(null)) и клик по фигуре «не фиксировался».
+  const lastFrom = lastMove?.[0] ?? '';
+  const lastTo = lastMove?.[1] ?? '';
+  const wrongFrom = wrongSquares?.[0] ?? '';
+  const wrongTo = wrongSquares?.[1] ?? '';
+
   // useLayoutEffect: позиция и допустимые ходы применяются до отрисовки кадра,
   // чтобы клик сразу после ответа соперника не попал в устаревшую позицию.
   useLayoutEffect(() => {
@@ -174,17 +183,18 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
       orientation,
       turnColor: turn,
       check: chess.inCheck() ? turn : false,
-      lastMove: toKeys(lastMove),
+      lastMove: lastFrom && lastTo ? toKeys([lastFrom, lastTo]) : undefined,
       // Подсветка полей ошибочного хода рисуется фоном клеток (под фигурой), как на chess.com.
       highlight: {
         lastMove: true,
         check: true,
-        custom: wrongSquares
-          ? new Map<Key, string>([
-              [wrongSquares[0] as Key, 'wrong-move'],
-              [wrongSquares[1] as Key, 'wrong-move'],
-            ])
-          : undefined,
+        custom:
+          wrongFrom && wrongTo
+            ? new Map<Key, string>([
+                [wrongFrom as Key, 'wrong-move'],
+                [wrongTo as Key, 'wrong-move'],
+              ])
+            : undefined,
       },
       movable: {
         free: false,
@@ -193,7 +203,7 @@ export function Board({ fen, orientation, movableColor, lastMove, wrongSquares, 
         showDests: true,
       },
     });
-  }, [fen, orientation, movableColor, lastMove, wrongSquares]);
+  }, [fen, orientation, movableColor, lastFrom, lastTo, wrongFrom, wrongTo]);
 
   function choosePromotion(role: PromoRole) {
     if (!promo) return;
