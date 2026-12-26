@@ -7,6 +7,7 @@ import {
   fetchGameMistakes,
   fetchGames,
   importGames,
+  type AttemptInput,
   type EngineStatus,
   type GameAnalysisSettings,
   type GameMistake,
@@ -31,6 +32,7 @@ import {
   type UiGameMove,
 } from './games';
 import { useEngineContinuation } from './useEngineContinuation';
+import { useSolveTimer } from './useSolveTimer';
 import type { PromoPiece } from './session';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -122,6 +124,8 @@ export interface GamesTrainer {
 
   attempt: GameAttemptState | null;
   phase: GameAttemptPhase | null;
+  /** Время решения текущей задачи тренировки ошибок в мс. */
+  elapsedMs: number;
   hintOpen: boolean;
   toggleHint: () => void;
   handleBoardMove: (from: string, to: string, promotion?: PromoPiece) => void;
@@ -159,7 +163,9 @@ export interface GamesTrainer {
   clearTransient: () => void;
 }
 
-export function useGamesTrainer(): GamesTrainer {
+export function useGamesTrainer(
+  reportAttempt: (input: AttemptInput) => void,
+): GamesTrainer {
   const [games, setGames] = useState<GameSummary[]>([]);
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -185,6 +191,17 @@ export function useGamesTrainer(): GamesTrainer {
   const [completed, setCompleted] = useState(false);
   const [attempt, setAttempt] = useState<GameAttemptState | null>(null);
   const [hintOpen, setHintOpen] = useState(false);
+  const {
+    elapsedMs,
+    running: timerRunning,
+    start: startTimer,
+    stop: stopTimer,
+    reset: resetTimer,
+  } = useSolveTimer();
+  const reportRef = useRef(reportAttempt);
+  useEffect(() => {
+    reportRef.current = reportAttempt;
+  }, [reportAttempt]);
   const [preview, setPreview] = useState<GamePvPreview | null>(null);
   const [reviewPinned, setReviewPinned] = useState<number | null>(null);
   const cont = useEngineContinuation();
@@ -325,6 +342,51 @@ export function useGamesTrainer(): GamesTrainer {
     setReviewPinned(null);
     setPreview(null);
   }, [activeTaskId]);
+
+  // Таймер и запись попытки тренировки ошибок: от показа задачи до верного хода или
+  // «Показать ответ»; ошибка → mistakes, открытый ответ → revealed.
+  const prevTimerTaskRef = useRef<number | null>(null);
+  const recordedTaskRef = useRef<number | null>(null);
+  const hadMistakeRef = useRef(false);
+  useEffect(() => {
+    const taskId = activeTaskId;
+    const phase = attempt?.phase ?? null;
+    if (taskId !== prevTimerTaskRef.current) {
+      prevTimerTaskRef.current = taskId;
+      recordedTaskRef.current = null;
+      hadMistakeRef.current = false;
+      resetTimer();
+      if (taskId !== null && phase === 'player') startTimer();
+      return;
+    }
+    if (taskId === null) return;
+    if (phase === 'player') {
+      if (recordedTaskRef.current === taskId) {
+        recordedTaskRef.current = null;
+        hadMistakeRef.current = false;
+        resetTimer();
+      }
+      if (!timerRunning) startTimer();
+      return;
+    }
+    if (phase === 'wrong') {
+      hadMistakeRef.current = true;
+      if (!timerRunning) startTimer();
+      return;
+    }
+    if (phase === 'solved' || phase === 'revealed') {
+      if (recordedTaskRef.current !== taskId) {
+        recordedTaskRef.current = taskId;
+        const durationMs = stopTimer();
+        reportRef.current({
+          kind: 'game_mistakes',
+          result: phase === 'revealed' ? 'revealed' : hadMistakeRef.current ? 'mistakes' : 'clean',
+          durationMs,
+          puzzleId: `game-mistake-${taskId}`,
+        });
+      }
+    }
+  }, [activeTaskId, attempt?.phase, timerRunning, resetTimer, startTimer, stopTimer]);
 
   const handleReviewPrev = useCallback(() => {
     if (cont.active) {
@@ -640,6 +702,7 @@ export function useGamesTrainer(): GamesTrainer {
     openTrainingAll,
     attempt,
     phase: attempt?.phase ?? null,
+    elapsedMs,
     hintOpen,
     toggleHint,
     handleBoardMove,

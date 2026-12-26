@@ -2356,3 +2356,133 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Адаптивная выдача, рейтинг и время ---------- */
+
+.adaptive-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.adaptive-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.badge--rating {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.badge--timer {
+  background: var(--inset-bg);
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-rating-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.profile-rating-form__label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.profile-rating-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.text-input {
+  width: 140px;
+  padding: 9px 12px;
+  border: 1px solid #4d4a46;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.field__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.field__hint--error {
+  color: var(--danger-text);
+}
+
+.profile-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.profile-table th {
+  padding: 8px 10px;
+  border-bottom: 1px solid #3c3a38;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.profile-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-table tr:last-child td {
+  border-bottom: none;
+}
+
+.profile-table td:first-child {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.profile-table__rd {
+  color: var(--muted);
+  font-size: 11.5px;
+}

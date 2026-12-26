@@ -171,10 +171,24 @@ const isNextPuzzleResponse = (response) =>
   response.url().includes('/api/puzzles/next') && response.status() === 200;
 
 try {
-  // 1. Первая загрузка: метаданные + первая задача.
+  const API_BASE = process.env.E2E_BACKEND_URL ?? 'http://127.0.0.1:8000';
+  const apiJson = async (path, options) => {
+    const response = await fetch(`${API_BASE}${path}`, options);
+    const body = await response.json().catch(() => null);
+    return { status: response.status, body };
+  };
+  const profileCategoryOf = (profile, key) =>
+    (profile?.categories ?? []).find((item) => item.key === key) ?? null;
+
+  // 1. Первая загрузка: метаданные + первая задача (адаптивная выдача включена по умолчанию).
   const firstResponse = page.waitForResponse(isNextPuzzleResponse);
   await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-  const puzzle = await (await firstResponse).json();
+  const firstResponseEvent = await firstResponse;
+  assert(
+    firstResponseEvent.url().includes('adaptive=true'),
+    `первый запрос задачи должен идти с адаптивной выдачей: ${firstResponseEvent.url()}`,
+  );
+  const puzzle = await firstResponseEvent.json();
   await page.locator('.status-card--player').waitFor({ timeout: 10000 });
   // Столбик оценки есть у доски в тактике и получает живую оценку Stockfish.
   await page.locator('.eval-bar').waitFor({ state: 'visible', timeout: 5000 });
@@ -211,6 +225,41 @@ try {
   assert((await page.locator('.panel .motif-desc').count()) === 0, 'для «Все приёмы» не должно быть подписи «задачи всех приёмов вперемешку»');
   assert((await page.locator('.btn--restart').count()) === 0, 'кнопка перезапуска не должна показываться до ошибки');
   assert((await page.locator('.panel .review-nav').count()) === 0, 'без сделанных ходов стрелок навигации быть не должно');
+  // Адаптивная выдача включена по умолчанию: переключатель, рейтинг тренажёра, таймер.
+  assert(
+    await page.getByLabel('Адаптивная выдача').isChecked(),
+    'адаптивная выдача должна быть включена по умолчанию',
+  );
+  await page.waitForFunction(
+    () => {
+      const badge = document.querySelector('.badge--rating');
+      return Boolean(badge && /Рейтинг тренажёра:\s*\d+/.test(badge.textContent ?? ''));
+    },
+    null,
+    { timeout: 5000 },
+  );
+  assert(
+    (await page.locator('.rating-row').count()) === 0,
+    'при адаптивной выдаче ручной диапазон рейтинга должен быть скрыт',
+  );
+  assert(
+    (await page.locator('.adaptive-hint').count()) === 1,
+    'при адаптивной выдаче нет пояснения о подборе задач',
+  );
+  const firstTimerText = (await page.locator('[data-testid="solve-timer"]').innerText()).trim();
+  assert(
+    /^⏱ \d+:\d{2}$/.test(firstTimerText),
+    `бейдж таймера в неожиданном формате: «${firstTimerText}»`,
+  );
+  await page.waitForFunction(
+    (initial) => {
+      const el = document.querySelector('[data-testid="solve-timer"]');
+      return Boolean(el && el.textContent?.trim() !== initial);
+    },
+    firstTimerText,
+    { timeout: 4000 },
+  );
+  log(`адаптивная выдача включена: «${await page.locator('.badge--rating').innerText()}», таймер тикает`);
 
   // 2. Подсказки ходов: при выборе фигуры появляются серые точки возможных ходов.
   const firstFrom = puzzle.moves[0].slice(0, 2);
@@ -360,6 +409,8 @@ try {
         null,
         { timeout: 5000 },
       );
+      // Даём доиграть анимации ответа соперника перед следующим ходом.
+      await sleep(350);
     } else {
       await page.locator('.status-card--solved').waitFor({ timeout: 5000 });
     }
@@ -490,6 +541,24 @@ try {
   log(
     `показано решение за ${revealElapsed} мс (${expectedSans.length} ходов: ${expectedSans.join(' ')}), навигация по ходам работает, статистика ${stats.join('/')}`,
   );
+
+  // Для проверок ручного диапазона выключаем адаптивную выдачу тем же переключателем.
+  const manualSwitchResponse = page.waitForResponse(
+    (response) =>
+      isNextPuzzleResponse(response) &&
+      response.url().includes('min_rating=') &&
+      response.url().includes('max_rating=') &&
+      !response.url().includes('adaptive=true'),
+  );
+  await page.getByLabel('Адаптивная выдача').uncheck();
+  await manualSwitchResponse;
+  await page.locator('.rating-row').waitFor({ state: 'visible', timeout: 5000 });
+  assert(
+    !(await page.getByLabel('Адаптивная выдача').isChecked()),
+    'переключатель адаптивной выдачи не выключился',
+  );
+  assert((await page.locator('.adaptive-hint').count()) === 0, 'подсказка адаптивной выдачи осталась после выключения');
+  log('адаптивная выдача выключена переключателем — вернулся ручной диапазон рейтинга');
 
   // 6. Пресеты сложности и произвольный диапазон рейтинга сразу грузят новую задачу.
   const isRangedPuzzle = (response) =>
@@ -1282,6 +1351,8 @@ try {
 
   await playTheoryLine(londonMain);
   assert((await page.locator('.panel--theory .status-text').innerText()).includes('Линия пройдена'), 'нет сообщения «Линия пройдена»');
+  const theoryTimerText = (await page.locator('.panel--theory [data-testid="solve-timer"]').innerText()).trim();
+  assert(/^⏱ \d+:\d{2}$/.test(theoryTimerText), `таймер теории в неожиданном формате: «${theoryTimerText}»`);
   const londonSolutionButtons = page.locator('.panel--theory .solution-line .solution-move');
   assert((await londonSolutionButtons.count()) === londonMain.san.length, 'SAN пройденной линии не все стали кнопками');
   assert(
@@ -1433,6 +1504,31 @@ try {
     ).test(settingsItems[2]),
     `в настройках неверная статистика теории (ожидалось ${expectedTheory.join('/')}): ${JSON.stringify(settingsItems[2])}`,
   );
+  // Профиль на сервере: тактика, дебютные задачи и теория записали попытки и время.
+  await sleep(300);
+  const profileBeforeReset = (await apiJson('/api/profile')).body;
+  assert(
+    (profileCategoryOf(profileBeforeReset, 'tactics')?.attempts ?? 0) >= 3,
+    `в профиле нет попыток тактики: ${JSON.stringify(profileBeforeReset)}`,
+  );
+  assert(
+    (profileCategoryOf(profileBeforeReset, 'openings')?.attempts ?? 0) >= 1,
+    `в профиле нет попыток дебютных задач: ${JSON.stringify(profileBeforeReset)}`,
+  );
+  assert(
+    (profileCategoryOf(profileBeforeReset, 'theory')?.attempts ?? 0) >= 1,
+    `в профиле нет попыток теории: ${JSON.stringify(profileBeforeReset)}`,
+  );
+  assert(
+    (profileCategoryOf(profileBeforeReset, 'theory')?.avgTimeMs ?? 0) > 0,
+    'в профиле не записано время теории',
+  );
+  await page.locator('.profile-table').waitFor({ state: 'visible', timeout: 5000 });
+  const profileTableText = await page.locator('.profile-table').innerText();
+  assert(
+    profileTableText.includes('Тактика') && profileTableText.includes('Теория дебютов'),
+    'в настройках нет таблицы рейтинга и времени',
+  );
 
   await page.getByRole('button', { name: 'Сбросить статистику', exact: true }).click();
   assert((await page.locator('.confirm-row__text').innerText()).includes('Обнулить'), 'нет подтверждения сброса статистики');
@@ -1466,21 +1562,39 @@ try {
   assert(stats.join('/') === '0/0/0', `после сброса статистика должна быть 0/0/0, получили ${stats.join('/')}`);
   log('после сброса: тактика 0/0/0');
 
-  // сброс настроек возвращает среднюю сложность (1300–1899) и «Все приёмы»
+  // сброс настроек возвращает среднюю сложность (1300–1899), «Все приёмы» и адаптивную выдачу
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByRole('button', { name: 'Сбросить настройки', exact: true }).click();
   await page.getByRole('button', { name: 'Да, сбросить', exact: true }).click();
   await page.getByRole('button', { name: 'Задачи', exact: true }).click();
   await page.waitForFunction(
     () =>
-      document.querySelector('.segmented__btn--active')?.textContent?.trim() === 'Средняя' &&
+      document.querySelector('.toggle input')?.checked === true &&
       document.querySelector('.chip--active')?.textContent?.trim() === 'Все приёмы',
+    null,
+    { timeout: 8000 },
+  );
+  assert(
+    (await page.locator('.adaptive-hint').count()) === 1,
+    'после сброса настроек адаптивная выдача не включилась',
+  );
+  // Выключаем адаптив, чтобы проверить восстановленный ручной диапазон.
+  const restoredManualResponse = page.waitForResponse(
+    (response) =>
+      isNextPuzzleResponse(response) &&
+      response.url().includes('min_rating=1300') &&
+      response.url().includes('max_rating=1899'),
+  );
+  await page.getByLabel('Адаптивная выдача').uncheck();
+  await restoredManualResponse;
+  await page.waitForFunction(
+    () => document.querySelector('.segmented__btn--active')?.textContent?.trim() === 'Средняя',
     null,
     { timeout: 8000 },
   );
   assert((await buttonText(page.getByRole('button', { name: 'Минимальный рейтинг задачи', exact: true }))) === 'от 1300', 'мин. рейтинг не сбросился к 1300');
   assert((await buttonText(page.getByRole('button', { name: 'Максимальный рейтинг задачи', exact: true }))) === 'до 1899', 'макс. рейтинг не сбросился к 1899');
-  log('сброс настроек: средняя сложность 1300–1899 и «Все приёмы» восстановлены');
+  log('сброс настроек: адаптивная выдача, средняя сложность 1300–1899 и «Все приёмы» восстановлены');
 
   // сброс настроек вернул тренажёр теории к французской защите в режиме «Соперник»
   await page.getByRole('button', { name: 'Дебюты', exact: true }).click();
@@ -1495,12 +1609,6 @@ try {
   log('сброс настроек: теория снова открывает французскую защиту в режиме «Соперник», статистика 0/0/0');
 
   // 11. «Анализ партий»: импорт PGN с chess.com, Stockfish NNUE, тренировка ошибок и столбик оценки.
-  const API_BASE = process.env.E2E_BACKEND_URL ?? 'http://127.0.0.1:8000';
-  const apiJson = async (path, options) => {
-    const response = await fetch(`${API_BASE}${path}`, options);
-    const body = await response.json().catch(() => null);
-    return { status: response.status, body };
-  };
   // Чистим только партии прошлых запусков E2E (Event «E2E …»), не трогая партии пользователя.
   const staleGames = await apiJson('/api/games');
   for (const stale of staleGames.body?.games ?? []) {
@@ -1801,6 +1909,177 @@ try {
     assert((await page.locator('.game-card').count()) > 0, 'партии пользователя пропали после удаления тестовых');
   }
   log('анализ партий: удаление тестовых партий работает, партии пользователя сохраняются; столбик оценки обновляется по позиции');
+
+  // 12. Адаптивная выдача, рейтинг тренажёра и время: настройки, рост/падение рейтинга, таблица.
+  const profileStart = (await apiJson('/api/profile')).body;
+  const tacticsStart = profileCategoryOf(profileStart, 'tactics');
+  assert(tacticsStart && tacticsStart.rated === true, 'в профиле нет рейтинговой категории тактики');
+  assert(
+    (profileCategoryOf(profileStart, 'game_mistakes')?.attempts ?? 0) >= 1,
+    `в профиле нет попыток тренировки ошибок: ${JSON.stringify(profileStart)}`,
+  );
+  assert(
+    (profileCategoryOf(profileStart, 'game_mistakes')?.avgTimeMs ?? 0) > 0,
+    'в профиле не записано время тренировки ошибок',
+  );
+
+  // Настройки: поле рейтинга chess.com сохраняется, таблица показывает рейтинг и среднее время.
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.locator('.profile-table').waitFor({ state: 'visible', timeout: 5000 });
+  const chessRatingInput = page.getByLabel('Рейтинг на chess.com');
+  assert((await chessRatingInput.inputValue()).length > 0, 'не показан рейтинг chess.com');
+  const chessSaveResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/profile') &&
+      response.request().method() === 'PUT' &&
+      response.status() === 200,
+  );
+  await chessRatingInput.fill('1750');
+  await page.getByRole('button', { name: 'Сохранить рейтинг', exact: true }).click();
+  await chessSaveResponse;
+  await page.waitForFunction(
+    () => document.querySelector('#chess-com-rating')?.value === '1750',
+    null,
+    { timeout: 3000 },
+  );
+  const profileSaved = (await apiJson('/api/profile')).body;
+  assert(
+    profileSaved.chessComRating === 1750,
+    `рейтинг chess.com не сохранился: ${profileSaved.chessComRating}`,
+  );
+  assert(
+    (await page.locator('.profile-table tr[data-profile-category="game_mistakes"]').innerText()).includes('/'),
+    'в таблице профиля нет строки тренировки ошибок',
+  );
+  log('настройки: рейтинг chess.com сохранён, таблица рейтинга и времени заполнена');
+
+  // Задачи: включаем адаптивную выдачу и проверяем, что рейтинг тренажёра вернулся к 1750
+  // (после сброса статистики попыток тактики нет).
+  await page.getByRole('button', { name: 'Задачи', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.topbar__title')?.textContent?.trim() === 'Решать задачи',
+    null,
+    { timeout: 3000 },
+  );
+  const adaptiveOnResponse = page.waitForResponse(
+    (response) => isNextPuzzleResponse(response) && response.url().includes('adaptive=true'),
+  );
+  await page.getByLabel('Адаптивная выдача').check();
+  const adaptiveOnPuzzle = await (await adaptiveOnResponse).json();
+  assert(
+    Boolean(adaptiveOnPuzzle.id) && Number.isFinite(adaptiveOnPuzzle.rating),
+    'адаптивная выдача не вернула задачу',
+  );
+  await page.waitForFunction(
+    () => document.querySelector('.badge--rating')?.textContent?.includes('Рейтинг тренажёра: 1750'),
+    null,
+    { timeout: 5000 },
+  );
+  log(`адаптивная выдача: рейтинг 1750, задача ${adaptiveOnPuzzle.id} (${adaptiveOnPuzzle.rating})`);
+
+  // Мок-задачи: таймер тикает; решение без ошибок повышает рейтинг, открытый ответ на лёгкую — понижает.
+  const adaptiveBaseline = profileCategoryOf((await apiJson('/api/profile')).body, 'tactics');
+  let ratingMock = {
+    id: 'e2e-adaptive-high',
+    fen: '7k/6pp/8/8/8/8/6PP/RR4K1 w - - 0 1',
+    moves: ['a1a8'],
+    rating: 3000,
+    themes: ['mate', 'mateIn1', 'backRankMate', 'short'],
+    motif: 'backRankMate',
+    motifTitle: 'Мат на последней горизонтали',
+    difficulty: 'custom',
+    sideToMove: 'white',
+    gameUrl: null,
+  };
+  await page.route('**/api/puzzles/next*', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ratingMock) }),
+  );
+  const nextHighResponse = page.waitForResponse(isNextPuzzleResponse);
+  await page.getByRole('button', { name: 'Новая задача', exact: true }).click();
+  await nextHighResponse;
+  await page.waitForFunction(
+    () => Array.from(document.querySelectorAll('.badge')).some((b) => b.textContent?.includes('Рейтинг задачи: 3000')),
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.status-card--player').waitFor();
+  const timerBefore = (await page.locator('[data-testid="solve-timer"]').innerText()).trim();
+  await sleep(1200);
+  const timerAfter = (await page.locator('[data-testid="solve-timer"]').innerText()).trim();
+  assert(timerAfter !== timerBefore, `таймер не тикает: «${timerBefore}» → «${timerAfter}»`);
+  const firstAttemptResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/profile/attempt') && response.status() === 200,
+  );
+  await clickSquare('a1');
+  await clickSquare('a8');
+  await page.locator('.status-card--solved').waitFor({ timeout: 5000 });
+  await firstAttemptResponse;
+  await page.waitForFunction(
+    (before) => {
+      const badge = document.querySelector('.badge--rating');
+      return Boolean(badge) && Number(badge.getAttribute('data-trainer-rating')) > before;
+    },
+    adaptiveBaseline.rating,
+    { timeout: 5000 },
+  );
+  const afterHigh = profileCategoryOf((await apiJson('/api/profile')).body, 'tactics');
+  assert(
+    afterHigh.rating > adaptiveBaseline.rating,
+    `рейтинг не вырос за верную сложную задачу: ${adaptiveBaseline.rating} → ${afterHigh.rating}`,
+  );
+  assert(
+    afterHigh.attempts === adaptiveBaseline.attempts + 1,
+    `попытка решения не записалась: ${afterHigh.attempts}`,
+  );
+  assert(afterHigh.avgTimeMs !== null, 'в профиле не записано время решения');
+  log(`рейтинг вырос: ${adaptiveBaseline.rating} → ${afterHigh.rating} (задача 3000 решена, таймер ${timerAfter})`);
+
+  // Вторая попытка: открытый ответ на лёгкую задачу понижает рейтинг.
+  ratingMock = { ...ratingMock, id: 'e2e-adaptive-low', rating: 600 };
+  const nextLowResponse = page.waitForResponse(isNextPuzzleResponse);
+  await page.getByRole('button', { name: 'Следующая задача', exact: true }).click();
+  await nextLowResponse;
+  await page.waitForFunction(
+    () => Array.from(document.querySelectorAll('.badge')).some((b) => b.textContent?.includes('Рейтинг задачи: 600')),
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.status-card--player').waitFor();
+  const revealAttemptResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/profile/attempt') && response.status() === 200,
+  );
+  await page.getByRole('button', { name: 'Показать решение', exact: true }).click();
+  await revealAttemptResponse;
+  await page.waitForFunction(
+    () => document.querySelector('.status-text')?.textContent === 'Решение:',
+    null,
+    { timeout: 10000 },
+  );
+  const afterLow = profileCategoryOf((await apiJson('/api/profile')).body, 'tactics');
+  assert(
+    afterLow.rating < afterHigh.rating,
+    `рейтинг не понизился за открытый ответ: ${afterHigh.rating} → ${afterLow.rating}`,
+  );
+  assert(
+    afterLow.attempts === afterHigh.attempts + 1,
+    'попытка открытого ответа не записалась',
+  );
+  log(`рейтинг понизился: ${afterHigh.rating} → ${afterLow.rating} (открыт ответ на задачу 600)`);
+  await page.unroute('**/api/puzzles/next*');
+
+  // В «Настройках» таблица показывает новое значение рейтинга и время.
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.locator('.profile-table').waitFor({ state: 'visible', timeout: 5000 });
+  const tacticsRow = (await page.locator('.profile-table tr[data-profile-category="tactics"]').innerText()).replace(/\s+/g, ' ');
+  assert(
+    tacticsRow.includes(String(afterLow.rating)),
+    `в таблице нет нового рейтинга тактики: «${tacticsRow}»`,
+  );
+  assert(
+    tacticsRow.includes(`${afterLow.solved} / ${afterLow.attempts}`),
+    `в таблице неверные попытки тактики: «${tacticsRow}»`,
+  );
+  log(`таблица профиля: ${tacticsRow}`);
 
   assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')} (HTTP: ${httpErrors.join(' | ')})`);
   log('E2E SMOKE: OK');

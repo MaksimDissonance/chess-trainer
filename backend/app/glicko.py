@@ -21,6 +21,9 @@ MIN_RD = 30.0
 MAX_RD = 350.0
 MIN_RATING = 100.0
 MAX_RATING = 3500.0
+# Один ответ не должен двигать рейтинг больше чем на 250 пунктов (защита от
+# ручного диапазона, где задача может быть на 1000+ пунктов выше/ниже игрока).
+MAX_CHANGE_PER_ATTEMPT = 250.0
 PUZZLE_RD = 80.0
 TAU = 0.5
 _EPSILON = 1e-6
@@ -99,7 +102,9 @@ def update_rating(
     phi_new = 1.0 / math.sqrt(1.0 / (phi_star * phi_star) + 1.0 / variance)
     mu_new = mu + phi_new * phi_new * g * (score - expected)
 
-    rating = min(MAX_RATING, max(MIN_RATING, mu_new * SCALE + 1500.0))
+    raw_rating = mu_new * SCALE + 1500.0
+    change = min(MAX_CHANGE_PER_ATTEMPT, max(-MAX_CHANGE_PER_ATTEMPT, raw_rating - state.rating))
+    rating = min(MAX_RATING, max(MIN_RATING, state.rating + change))
     rd = min(MAX_RD, max(MIN_RD, phi_new * SCALE))
     return GlickoRating(rating=rating, rd=rd, volatility=sigma_new)
 

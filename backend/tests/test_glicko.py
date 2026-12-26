@@ -58,6 +58,17 @@ def test_extreme_upset_after_loss_streak_does_not_explode():
     assert updated.volatility <= 0.12
 
 
+def test_change_per_attempt_is_capped():
+    state = GlickoRating.initial(1500)
+    won = update_rating(state, 3000, 1.0)
+    lost = update_rating(state, 300, 0.0)
+    assert won.rating == pytest.approx(1750.0)
+    assert lost.rating == pytest.approx(1250.0)
+    # обычный около-равный ответ меняет рейтинг меньше потолка
+    normal = update_rating(state, 1500, 1.0)
+    assert 1500 < normal.rating < 1750
+
+
 def test_rating_stays_within_bounds():
     high = GlickoRating.initial(3490)
     assert update_rating(high, 400, 1.0).rating <= 3500

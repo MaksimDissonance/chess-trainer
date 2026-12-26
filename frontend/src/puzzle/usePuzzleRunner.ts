@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { describeError, type Puzzle } from '../api';
+import {
+  describeError,
+  type AttemptInput,
+  type AttemptResultKind,
+  type Puzzle,
+} from '../api';
 import {
   applyOpponentReply,
   applyPlayerMove,
@@ -11,6 +16,7 @@ import {
   type SessionState,
 } from './session';
 import { useEngineContinuation, type EngineContinuation } from './useEngineContinuation';
+import { useSolveTimer } from './useSolveTimer';
 import type { Stats } from './status';
 import { EMPTY_STATS, loadStats, saveStats } from './statsStorage';
 
@@ -34,6 +40,8 @@ export interface PuzzleRunner {
   revealFrame: RevealFrame | null;
   loadError: string | null;
   stats: Stats;
+  /** Время решения текущей задачи в мс (идёт от показа до решения/показа ответа). */
+  elapsedMs: number;
   /** Просматриваемый ход истории (0 — начало задачи, historyLength — текущая позиция). */
   reviewStep: number;
   /** Пользователь отмотал историю назад: доска показывает прошлую позицию, ходы недоступны. */
@@ -68,7 +76,11 @@ function delay(ms: number): Promise<void> {
  * ответы соперника, показ решения и статистика сессии. Не зависит от разметки,
  * поэтому используется двумя независимыми раннерами (mode 'tactics' | 'openings').
  */
-export function usePuzzleRunner(storageKey: string): PuzzleRunner {
+export function usePuzzleRunner(
+  storageKey: string,
+  reportAttempt: (input: AttemptInput) => void,
+  kind: 'tactics' | 'opening' = 'tactics',
+): PuzzleRunner {
   const [session, setSession] = useState<SessionState | null>(null);
   const [loading, setLoading] = useState(false);
   const [revealing, setRevealing] = useState(false);
@@ -79,6 +91,12 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   // Статистика переживает перезагрузку страницы; сбрасывается в настройках.
   const [stats, setStats] = useState<Stats>(() => loadStats(storageKey));
   const continuation = useEngineContinuation();
+  const {
+    elapsedMs,
+    start: startTimer,
+    stop: stopTimer,
+    reset: resetTimer,
+  } = useSolveTimer();
 
   useEffect(() => {
     saveStats(storageKey, stats);
@@ -93,6 +111,28 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
   // Была ли ошибка в текущей задаче (в том числе до её перезапуска): такая задача
   // не продлевает серию, даже если после «Перезапустить задачу» она решена без новых ошибок.
   const hadMistakeRef = useRef(false);
+  // Попытка по текущей задаче уже отправлена (решение или показ ответа) — не дублируем.
+  const attemptRecordedRef = useRef(false);
+  const reportRef = useRef(reportAttempt);
+  useEffect(() => {
+    reportRef.current = reportAttempt;
+  }, [reportAttempt]);
+
+  const sendAttempt = useCallback(
+    (puzzle: Puzzle, result: AttemptResultKind, durationMs: number) => {
+      reportRef.current({
+        kind,
+        result,
+        durationMs,
+        puzzleId: puzzle.id,
+        puzzleRating: puzzle.rating,
+        ...(kind === 'tactics'
+          ? { motif: puzzle.motif ?? undefined }
+          : { openingId: puzzle.openingId }),
+      });
+    },
+    [kind],
+  );
 
   useEffect(() => {
     sessionRef.current = session;
@@ -114,6 +154,8 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       fetcherRef.current = fetcher;
       const runId = ++runIdRef.current;
       clearTimer();
+      resetTimer();
+      attemptRecordedRef.current = false;
       continuation.stop();
       setRevealFrame(null);
       setRevealing(false);
@@ -136,16 +178,20 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
         if (runId !== runIdRef.current) return;
         recentRef.current = [...recentRef.current, puzzle.id].slice(-RECENT_LIMIT);
         hadMistakeRef.current = false;
+        attemptRecordedRef.current = false;
+        resetTimer();
+        startTimer();
         setReviewPinned(null);
         setSession(startSession(puzzle));
         setLoading(false);
       } catch (error) {
         if (runId !== runIdRef.current) return;
+        resetTimer();
         setLoadError(describeError(error, 'Не удалось загрузить задачу'));
         setLoading(false);
       }
     },
-    [clearTimer, continuation],
+    [clearTimer, continuation, resetTimer, startTimer],
   );
 
   const reload = useCallback(async () => {
@@ -194,13 +240,19 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       }
 
       // solved
+      const clean = result.state.mistakes === 0 && !hadMistakeRef.current;
       setStats((prev) => ({
         ...prev,
         solved: prev.solved + 1,
-        streak: result.state.mistakes === 0 && !hadMistakeRef.current ? prev.streak + 1 : 0,
+        streak: clean ? prev.streak + 1 : 0,
       }));
+      if (!attemptRecordedRef.current) {
+        attemptRecordedRef.current = true;
+        const durationMs = stopTimer();
+        sendAttempt(result.state.puzzle, clean ? 'clean' : 'mistakes', durationMs);
+      }
     },
-    [clearTimer, continuation],
+    [clearTimer, continuation, sendAttempt, stopTimer],
   );
 
   const handleReveal = useCallback(() => {
@@ -210,6 +262,11 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     if (current.phase !== 'player' && current.phase !== 'wrong') return;
 
     clearTimer();
+    if (!attemptRecordedRef.current) {
+      attemptRecordedRef.current = true;
+      const durationMs = stopTimer();
+      sendAttempt(current.puzzle, 'revealed', durationMs);
+    }
     const runId = ++runIdRef.current;
     const { state: revealed, frames } = revealSolution(current);
     setStats((prev) => (prev.streak === 0 ? prev : { ...prev, streak: 0 }));
@@ -233,7 +290,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
       setRevealFrame(null);
       setRevealing(false);
     })();
-  }, [clearTimer, loading, revealing, continuation]);
+  }, [clearTimer, loading, revealing, continuation, sendAttempt, stopTimer]);
 
   // Навигация по истории текущей попытки (включая просмотр решения и решённую задачу).
   const handleReviewSelect = useCallback((moveIndex: number) => {
@@ -321,6 +378,7 @@ export function usePuzzleRunner(storageKey: string): PuzzleRunner {
     revealFrame,
     loadError,
     stats,
+    elapsedMs,
     reviewStep,
     viewingHistory,
     loadWith,

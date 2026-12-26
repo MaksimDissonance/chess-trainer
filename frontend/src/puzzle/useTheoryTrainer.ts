@@ -4,6 +4,7 @@ import {
   describeError,
   fetchTheoryInfo,
   fetchTheoryNode,
+  type AttemptInput,
   type PlayerColor,
   type TheoryInfo,
   type TheoryLine,
@@ -25,6 +26,7 @@ import {
 import { loadTheoryPrefs, resetTheoryPrefs, saveTheoryPref, type TheoryMode } from './theoryPrefs';
 import { theoryHistoryLength, theoryHistoryPosition } from './theoryReview';
 import { useEngineContinuation, type EngineContinuation } from './useEngineContinuation';
+import { useSolveTimer } from './useSolveTimer';
 import { EMPTY_THEORY_STATS, loadTheoryStats, saveTheoryStats, type TheoryStats } from './theoryStats';
 import type { PromoPiece } from './session';
 
@@ -105,6 +107,8 @@ export interface TheoryTrainer {
   /** Ключ активного названия хода в movePreview (для подсветки). */
   previewActiveKey: string | null;
   stats: TheoryStats;
+  /** Время прохождения текущей линии/дебюта в мс. */
+  elapsedMs: number;
   /** Загрузить книгу дебютов (один раз; повторные вызовы ничего не делают). */
   ensureLoaded: () => void;
   /** Повторить неудачный запрос (книги или позиции). */
@@ -169,7 +173,9 @@ function initialRuntime(): TheoryRunState {
  *    играются автоматически.
  * Позиции книги запрашиваются по пути (/api/theory/node), статистика хранится локально.
  */
-export function useTheoryTrainer(): TheoryTrainer {
+export function useTheoryTrainer(
+  reportAttempt: (input: AttemptInput) => void,
+): TheoryTrainer {
   const [run, setRunState] = useState<TheoryRunState>(initialRuntime);
   const runRef = useRef(run);
   const [info, setInfo] = useState<TheoryInfo | null>(null);
@@ -182,6 +188,58 @@ export function useTheoryTrainer(): TheoryTrainer {
   // Просмотр позиции по клику на название хода (подсказка / главный ход / главная линия).
   const [movePreview, setMovePreview] = useState<TheoryMovePreview | null>(null);
   const continuation = useEngineContinuation();
+  const {
+    elapsedMs,
+    running: timerRunning,
+    start: startTimer,
+    stop: stopTimer,
+    reset: resetTimer,
+  } = useSolveTimer();
+
+  // Таймер и запись попытки теории: попытка — прохождение линии/дебюта от первого хода
+  // до экрана завершения. Ошибка переводит результат в «mistakes», перезапуск время
+  // не сбрасывает, смена линии/дебюта/режима начинает новую попытку.
+  const reportRef = useRef(reportAttempt);
+  useEffect(() => {
+    reportRef.current = reportAttempt;
+  }, [reportAttempt]);
+  const attemptKey = `${run.openingId}:${run.mode}:${run.mode === 'lines' ? run.lineId : 'opponent'}`;
+  const prevAttemptKeyRef = useRef(attemptKey);
+  const hadMistakeRef = useRef(false);
+  const recordedKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const phase = run.phase;
+    const keyChanged = attemptKey !== prevAttemptKeyRef.current;
+    prevAttemptKeyRef.current = attemptKey;
+
+    if (keyChanged) {
+      hadMistakeRef.current = false;
+      recordedKeyRef.current = null;
+      resetTimer();
+    }
+
+    if (phase === 'done') {
+      if (recordedKeyRef.current !== attemptKey) {
+        recordedKeyRef.current = attemptKey;
+        const durationMs = stopTimer();
+        reportRef.current({
+          kind: 'theory',
+          result: hadMistakeRef.current ? 'mistakes' : 'clean',
+          durationMs,
+          openingId: run.openingId,
+        });
+      }
+      return;
+    }
+
+    if (phase === 'wrong') hadMistakeRef.current = true;
+
+    const active = phase === 'our-turn' || phase === 'opponent-turn' || phase === 'wrong';
+    if (active && recordedKeyRef.current !== attemptKey && (keyChanged || !timerRunning)) {
+      startTimer();
+    }
+  }, [attemptKey, run.phase, run.openingId, timerRunning, resetTimer, startTimer, stopTimer]);
 
   const infoRequestedRef = useRef(false);
   const infoRunRef = useRef(0);
@@ -938,6 +996,7 @@ export function useTheoryTrainer(): TheoryTrainer {
     movePreview,
     previewActiveKey: movePreview ? (movePreview.keys[previewIndex] ?? null) : null,
     stats,
+    elapsedMs,
     ensureLoaded,
     retry,
     selectOpening,

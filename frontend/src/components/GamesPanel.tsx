@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { GameAnalysisSettings, GameMistake, GameSide, GameSummary, PlayerColor } from '../api';
 import { formatEvalScore } from '../puzzle/eval';
+import { formatSolveTime } from '../puzzle/time';
 import {
   classificationLabel,
   classificationTone,
@@ -563,6 +564,9 @@ function TrainingView({ trainer }: GamesPanelProps) {
                 {classificationLabel(task.classification)}
               </span>
               <span className="badge">Ход {sideLabel(task.color)}</span>
+              <span className="badge badge--timer" data-testid="solve-timer" title="Время решения">
+                ⏱ {formatSolveTime(trainer.elapsedMs)}
+              </span>
             </>
           }
           source={sourceBlock}
@@ -625,6 +629,9 @@ function TrainingView({ trainer }: GamesPanelProps) {
           <span className="badge">
             {task.moveNumber}
             {task.color === 'black' ? '...' : '.'}
+          </span>
+          <span className="badge badge--timer" data-testid="solve-timer" title="Время решения">
+            ⏱ {formatSolveTime(trainer.elapsedMs)}
           </span>
         </div>
         <div className="status-text">{statusText}</div>

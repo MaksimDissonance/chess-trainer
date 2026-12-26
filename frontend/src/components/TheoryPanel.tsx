@@ -1,5 +1,6 @@
 import type { TheoryInfo } from '../api';
 import { formatShare, sanSequence } from '../puzzle/theory';
+import { formatSolveTime } from '../puzzle/time';
 import type { TheoryMode } from '../puzzle/theoryPrefs';
 import type { TheoryTrainer } from '../puzzle/useTheoryTrainer';
 import { EngineContinuationView } from './EngineContinuationView';
@@ -285,6 +286,11 @@ export function TheoryPanel({ trainer }: TheoryPanelProps) {
         </span>
       )}
       <span className="badge">{sideLabel}</span>
+      {run.phase !== 'loading' && run.phase !== 'error' && (
+        <span className="badge badge--timer" data-testid="solve-timer" title="Время решения">
+          ⏱ {formatSolveTime(trainer.elapsedMs)}
+        </span>
+      )}
     </>
   );
 

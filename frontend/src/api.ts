@@ -163,11 +163,13 @@ export async function fetchNextPuzzle(params: {
   minRating?: number;
   maxRating?: number;
   exclude: string[];
+  adaptive?: boolean;
 }): Promise<Puzzle> {
   const query = new URLSearchParams({ motif: params.motif });
   if (params.difficulty) query.set('difficulty', params.difficulty);
   if (params.minRating !== undefined) query.set('min_rating', String(params.minRating));
   if (params.maxRating !== undefined) query.set('max_rating', String(params.maxRating));
+  if (params.adaptive) query.set('adaptive', 'true');
   query.set('exclude', params.exclude.join(','));
   const response = await fetch(`/api/puzzles/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
@@ -189,17 +191,19 @@ export async function fetchOpenings(range?: { min: number; max: number }): Promi
 export async function fetchNextOpeningPuzzle(params: {
   opening: string;
   situation: string;
-  minRating: number;
-  maxRating: number;
+  minRating?: number;
+  maxRating?: number;
   exclude: string[];
+  adaptive?: boolean;
 }): Promise<Puzzle> {
   const query = new URLSearchParams({
     opening: params.opening,
     situation: params.situation,
-    min_rating: String(params.minRating),
-    max_rating: String(params.maxRating),
     exclude: params.exclude.join(','),
   });
+  if (params.minRating !== undefined) query.set('min_rating', String(params.minRating));
+  if (params.maxRating !== undefined) query.set('max_rating', String(params.maxRating));
+  if (params.adaptive) query.set('adaptive', 'true');
   const response = await fetch(`/api/openings/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as Puzzle;
@@ -395,4 +399,79 @@ export async function fetchGameMistakes(id: number): Promise<GameMistakesRespons
   const response = await fetch(`/api/games/${id}/mistakes`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as GameMistakesResponse;
+}
+
+// ---------- Профиль: рейтинг тренажёра, время решения, попытки ----------
+
+export type AttemptKind = 'tactics' | 'opening' | 'theory' | 'game_mistakes';
+export type AttemptResultKind = 'clean' | 'mistakes' | 'revealed';
+
+export interface ProfileCategory {
+  key: string;
+  title: string;
+  rated: boolean;
+  rating: number;
+  rd: number;
+  attempts: number;
+  solved: number;
+  avgTimeMs: number | null;
+  lastDurationMs: number | null;
+}
+
+export interface Profile {
+  chessComRating: number;
+  totalAttempts: number;
+  categories: ProfileCategory[];
+}
+
+export interface AttemptInput {
+  kind: AttemptKind;
+  result: AttemptResultKind;
+  durationMs: number;
+  puzzleId?: string;
+  puzzleRating?: number;
+  motif?: string;
+  openingId?: string;
+}
+
+export interface AttemptResponse {
+  profile: Profile;
+  score: number;
+}
+
+export async function fetchProfile(): Promise<Profile> {
+  const response = await fetch('/api/profile');
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as Profile;
+}
+
+export async function updateChessComRating(chessComRating: number): Promise<Profile> {
+  const response = await fetch('/api/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chessComRating }),
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as Profile;
+}
+
+export async function postAttempt(input: AttemptInput): Promise<AttemptResponse> {
+  const response = await fetch('/api/profile/attempt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as AttemptResponse;
+}
+
+export async function resetProfile(): Promise<Profile> {
+  const response = await fetch('/api/profile/reset', { method: 'POST' });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as Profile;
+}
+
+export function profileCategory(profile: Profile | null, key: string): ProfileCategory | null {
+  if (!profile) return null;
+  return profile.categories.find((item) => item.key === key) ?? null;
 }

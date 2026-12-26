@@ -8,6 +8,7 @@ import {
   type TheoryPreview,
 } from '../puzzle/openingsTheory';
 import { buildStatus, canRestartPuzzle, type Stats } from '../puzzle/status';
+import { formatSolveTime } from '../puzzle/time';
 import type { EngineContinuation } from '../puzzle/useEngineContinuation';
 import { EngineContinuationView } from './EngineContinuationView';
 import { RatingRangePicker } from './RatingRangePicker';
@@ -23,11 +24,15 @@ interface OpeningsPanelProps {
   revealing: boolean;
   loadError: string | null;
   stats: Stats;
+  elapsedMs: number;
+  adaptive: boolean;
+  trainerRating: number | null;
   reviewStep: number;
   viewingHistory: boolean;
   continuation: EngineContinuation;
   onStartContinuation: () => void;
   theoryPreview: TheoryPreview | null;
+  onAdaptive: (next: boolean) => void;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
   onRange: (range: RatingRange) => void;
@@ -53,11 +58,15 @@ export function OpeningsPanel({
   revealing,
   loadError,
   stats,
+  elapsedMs,
+  adaptive,
+  trainerRating,
   reviewStep,
   viewingHistory,
   continuation,
   onStartContinuation,
   theoryPreview,
+  onAdaptive,
   onOpening,
   onSituation,
   onRange,
@@ -114,6 +123,9 @@ export function OpeningsPanel({
       <span className="badge">{session.puzzle.situationTitle ?? situation?.title ?? ''}</span>
       <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
       <span className="badge">Ход {sideLabel}</span>
+      <span className="badge badge--timer" data-testid="solve-timer" title="Время решения">
+        ⏱ {formatSolveTime(elapsedMs)}
+      </span>
     </>
   ) : null;
 
@@ -279,7 +291,28 @@ export function OpeningsPanel({
         <p className="motif-desc">{situation.description}</p>
       </div>
 
-      <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
+      <div className="adaptive-row">
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={adaptive}
+            onChange={(event) => onAdaptive(event.target.checked)}
+          />
+          <span>Адаптивная выдача</span>
+        </label>
+        {trainerRating !== null && (
+          <span className="badge badge--rating" data-trainer-rating={trainerRating}>
+            Рейтинг тренажёра: {trainerRating}
+          </span>
+        )}
+      </div>
+      {adaptive ? (
+        <p className="adaptive-hint">
+          Задачи подбираются по рейтингу тренажёра и времени решения.
+        </p>
+      ) : (
+        <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
+      )}
 
       {loadError && (
         <div className="error-box" role="alert">
