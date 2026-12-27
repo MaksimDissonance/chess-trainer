@@ -32,6 +32,10 @@ class GameBusyError(RuntimeError):
 class EngineLine:
     score: EvalScore
     pv_uci: list[str]
+    rank: int | None = None
+    depth: int | None = None
+    nodes: int | None = None
+    time_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -109,10 +113,18 @@ class StockfishRunner:
     """Обёртка над UCI-движком для анализа и live-оценки."""
 
     def __init__(self, path: Path | str, threads: int = 1, hash_mb: int = 64) -> None:
+        self.engine_name: str | None = None
         try:
             self._engine = chess.engine.SimpleEngine.popen_uci(str(path))
         except Exception as exc:  # noqa: BLE001 - любые ошибки запуска движка
             raise EngineUnavailableError(f"Не удалось запустить Stockfish: {exc}") from exc
+        try:
+            ident = self._engine.id
+            if isinstance(ident, dict):
+                name = ident.get("name")
+                self.engine_name = str(name) if name else None
+        except Exception:
+            self.engine_name = None
         try:
             self._engine.configure({"Threads": threads, "Hash": hash_mb})
         except Exception:
@@ -137,17 +149,24 @@ class StockfishRunner:
         if isinstance(infos, dict):
             infos = [infos]
         lines: list[EngineLine] = []
-        for info in infos:
+        for rank, info in enumerate(infos, start=1):
             pv = info.get("pv") or []
             if not pv:
                 continue
             pov_score = info.get("score")
             if pov_score is None:
                 continue
+            nodes = info.get("nodes")
+            time_sec = info.get("time")
+            time_ms = int(round(time_sec * 1000)) if isinstance(time_sec, (int, float)) else None
             lines.append(
                 EngineLine(
                     score=score_from_pov(pov_score),
                     pv_uci=[move.uci() for move in pv],
+                    rank=rank,
+                    depth=info.get("depth") if isinstance(info.get("depth"), int) else None,
+                    nodes=int(nodes) if isinstance(nodes, int) else None,
+                    time_ms=time_ms,
                 )
             )
         return lines

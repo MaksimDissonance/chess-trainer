@@ -31,6 +31,7 @@ import {
   type GamePvPreview,
   type UiGameMove,
 } from './games';
+import { buildSanPreview } from './coach';
 import { useEngineContinuation } from './useEngineContinuation';
 import { useSolveTimer } from './useSolveTimer';
 import type { PromoPiece } from './session';
@@ -145,6 +146,8 @@ export interface GamesTrainer {
   previewStep: number;
   previewActiveKey: string | null;
   previewPvMove: (moveIndex: number) => void;
+  /** Показать на доске шаг произвольной SAN-линии (например, линии учителя). */
+  previewCoachLine: (fen: string, sanLine: string[], moveIndex: number) => void;
   handlePreviewPrev: () => void;
   handlePreviewNext: () => void;
   closePreview: () => void;
@@ -582,6 +585,14 @@ export function useGamesTrainer(
     setPreview(next);
   }
 
+  function previewCoachLine(fen: string, sanLine: string[], moveIndex: number): void {
+    if (cont.active) return;
+    const next = buildSanPreview(fen, sanLine, moveIndex);
+    if (!next) return;
+    setReviewPinned(null);
+    setPreview(next);
+  }
+
   function handlePreviewPrev(): void {
     setPreview((prev) => (prev && prev.step > 0 ? { ...prev, step: prev.step - 1 } : prev));
   }
@@ -720,6 +731,7 @@ export function useGamesTrainer(
     previewStep,
     previewActiveKey,
     previewPvMove,
+    previewCoachLine,
     handlePreviewPrev,
     handlePreviewNext,
     closePreview,

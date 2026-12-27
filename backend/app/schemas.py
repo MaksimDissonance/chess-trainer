@@ -256,6 +256,109 @@ class GameDeletedOut(ApiModel):
     deleted: bool
 
 
+# ---------- Учитель по фактам Stockfish ----------
+
+
+class CoachAskIn(ApiModel):
+    game_id: int | None = None
+    ply: int | None = None
+    fen: str | None = None
+    question: str = "auto"
+    candidate: str | None = None
+
+
+class CoachStatusOut(ApiModel):
+    llm_enabled: bool = False
+    llm_available: bool = False
+    model: str | None = None
+    mode: str = "deterministic"
+
+
+class CoachMetaOut(ApiModel):
+    source: str = "deterministic"
+    model: str | None = None
+    cached: bool = False
+    engine: str | None = None
+    movetime_ms: int
+    multipv: int = 3
+    depth: int | None = None
+
+
+class CoachPositionOut(ApiModel):
+    fen_before: str
+    fen_after: str | None = None
+    ply: int | None = None
+    move_number: int | None = None
+    mover: str
+    played_uci: str | None = None
+    played_san: str | None = None
+
+
+class CoachTargetOut(ApiModel):
+    uci: str
+    san: str
+    verdict: str
+    loss: float
+    win_for_mover_before: float
+    win_for_mover_after: float
+    classification: str | None = None
+
+
+class CoachBestOut(ApiModel):
+    uci: str
+    san: str
+    rank: int = 1
+    win_for_mover: float
+    pv_san: list[str]
+
+
+class CoachRefutationOut(ApiModel):
+    uci: str
+    san: str
+    win_for_mover_after: float
+    score_cp: int | None = None
+    score_mate: int | None = None
+    pv_san: list[str]
+
+
+class CoachAlternativeOut(ApiModel):
+    uci: str
+    san: str
+    win_for_mover: float | None = None
+    loss: float | None = None
+    accepted: bool = True
+    pv_san: list[str] = []
+
+
+class CoachFactOut(ApiModel):
+    label: str
+    value: str
+
+
+class CoachAnswerTextOut(ApiModel):
+    title: str
+    paragraphs: list[str]
+    facts: list[CoachFactOut]
+
+
+class CoachSuggestedQuestionOut(ApiModel):
+    intent: str
+    label: str
+    candidate: str | None = None
+
+
+class CoachAnswerOut(ApiModel):
+    meta: CoachMetaOut
+    position: CoachPositionOut
+    target: CoachTargetOut | None = None
+    best: CoachBestOut
+    refutation: CoachRefutationOut | None = None
+    alternatives: list[CoachAlternativeOut]
+    answer: CoachAnswerTextOut
+    llm_comment: str | None = None
+    suggested_questions: list[CoachSuggestedQuestionOut]
+
+
 # ---------- Профиль: рейтинг тренажёра и время решения ----------
 
 

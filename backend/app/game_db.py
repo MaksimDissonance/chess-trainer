@@ -62,6 +62,17 @@ CREATE TABLE IF NOT EXISTS game_mistakes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_mistakes_game ON game_mistakes(game_id, ply);
+
+CREATE TABLE IF NOT EXISTS coach_explanations (
+    cache_key TEXT PRIMARY KEY,
+    game_id INTEGER REFERENCES games(id) ON DELETE CASCADE,
+    ply INTEGER,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_coach_game ON coach_explanations(game_id);
 """
 
 

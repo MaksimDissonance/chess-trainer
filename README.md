@@ -178,6 +178,19 @@
     Стрелки истории попытки (‹/› и ←/→) работают как в остальных разделах. Время решения
     задачи показывается бейджем `⏱ m:ss` и пишется в профиль (`kind: "game_mistakes"`);
     перезапуск после ошибки время не сбрасывает.
+  - **ИИ-учитель (детерминированный, по фактам Stockfish)**: в разборе после ответа или
+    показа ответа появляется панель «ИИ-учитель» (до ответа она скрыта, чтобы не подсказывать).
+    Учитель не выдумывает текст, а собирает ответ из фактов движка: лучший ход и главный
+    вариант, оценка, шансы до/после и потеря в п.п., вердикт хода по порогам анализа
+    (лучший / допустимый / неточность / ошибка / зевок) и линия опровержения. Вопросы:
+    «Почему лучший ход?», «Почему {сыгранный ход} — ошибка?», «Что происходит после лучшего
+    хода?», «А если {ход}?» и поле «Другой ход (SAN или UCI)» — кандидат проверяется поиском
+    Stockfish из получившейся позиции. Ходы в линиях лучшего варианта и опровержения
+    кликабельны (показывают позицию на доске), ответы кэшируются в `coach_explanations`
+    (повторный вопрос помечается «из кэша»), кэш партии сбрасывается при переанализе.
+    Учитель работает на отдельном ленивом экземпляре Stockfish и не блокирует столбик оценки
+    и очередь анализа; LLM не требуется. Архитектура и исследование — в
+    `reports/ИИ учитель в анализе партий.md`.
 - **Продолжение варианта против Stockfish (во всех тренажёрах)**: после решения задачи или
   показа решения/ответа кнопка **«Продолжить вариант»** есть в тактике, дебютных задачах,
   тренажёре теории (после пройденного дебюта/линии) и «Анализе партий». Игра продолжается с
@@ -226,12 +239,13 @@ scripts/build_opening_book.py  # сборка книги теории по Openi
 scripts/download_stockfish.py  # скачивание официального Stockfish NNUE в data/stockfish/
 backend/                   # FastAPI + SQLite (Python 3.11)
   app/{config,openings,db,importer,puzzle_service,adaptive,theory_service,evaluation,stockfish_engine,
-       game_db,pgn_service,game_service,game_analysis,glicko,profile_db,profile_service,schemas,main}.py
+       game_db,pgn_service,game_service,game_analysis,coach_facts,coach_service,
+       glicko,profile_db,profile_service,schemas,main}.py
   tests/                   # pytest: импортёр, API тактики/дебютов/теории/партий, анализ, реальная база
     fixtures/{sample_puzzles,opening_puzzles}.json
 frontend/                  # React 19 + Vite + TypeScript
-  src/components/{Board,EvalBar,Sidebar,PuzzlePanel,OpeningsPanel,TheoryPanel,GamesPanel,SettingsPanel,RatingRangePicker,RatingSelect,SolutionLine}.tsx
-  src/puzzle/{session,boardHints,status,rating,statsStorage,theory,openingsTheory,theoryReview,eval,games,time,useBoardEval,useProfile,useSolveTimer,useGamesTrainer,usePuzzleRunner,theoryPrefs,theoryStats,useTheoryTrainer}.ts + тесты Vitest
+  src/components/{Board,EvalBar,Sidebar,PuzzlePanel,OpeningsPanel,TheoryPanel,GamesPanel,CoachPanel,SettingsPanel,RatingRangePicker,RatingSelect,SolutionLine}.tsx
+  src/puzzle/{session,boardHints,status,rating,statsStorage,theory,openingsTheory,theoryReview,eval,games,coach,time,useBoardEval,useProfile,useSolveTimer,useGameCoach,useGamesTrainer,usePuzzleRunner,theoryPrefs,theoryStats,useTheoryTrainer}.ts + тесты Vitest
   src/api.ts, src/App.tsx, src/styles.css
   public/{board-green.svg,favicon.svg,pieces/*.svg}
   scripts/{e2e-smoke.mjs,patch-chessground.mjs}
@@ -357,7 +371,9 @@ npm run dev
   стартовый FEN, ходы JSON, время импорта, уникальный отпечаток для дедупликации),
   `game_analyses` (статус `queued`/`analyzing`/`done`/`error`, прогресс, сторона, пороги и время
   анализа, ошибка), `game_mistakes` (найденные ошибки: ход, цвет, сыгранный и лучший ходы,
-  принятые ходы, FEN, оценки до/после, win%/потеря, класс, вариант PV, подсказка).
+  принятые ходы, FEN, оценки до/после, win%/потеря, класс, вариант PV, подсказка),
+  `coach_explanations` (кэш ответов ИИ-учителя: ключ из FEN/цели/вопроса/настроек/движка,
+  `game_id`, `ply`, `kind`, JSON ответа; очищается при переанализе и удалении партии).
 - Партия с ошибкой в PGN пропускается с причиной; файл до 5 МБ; дубли по отпечатку не
   импортируются. Анализ идёт в фоновом потоке по одной партии; при перезапуске сервера
   незавершённые анализы помечаются ошибкой и могут быть запущены заново. Задачи тренировки
@@ -457,18 +473,29 @@ npm run dev
   playedUci, playedSan, bestUci, bestSan, acceptedUcis, fen, evalBeforeCp, evalBeforeMate,
   evalAfterCp, evalAfterMate, winBefore, winAfter, loss, classification, pvSan, hintText}]}`.
 - `DELETE /api/games/{id}` → `{deleted: true}`; 409 — партия анализируется, 404 — нет партии.
+- `GET /api/coach/status` → `{llmEnabled: false, llmAvailable: false, model: null,
+  mode: "deterministic"}` — режим учителя (MVP без LLM).
+- `POST /api/coach/ask` телом `{gameId?, ply?, fen?, question?, candidate?}` → `CoachAnswer`:
+  `meta` (source/cached/engine/movetimeMs/multipv/depth), `position` (FEN до/после, ход,
+  цвет), `target` (ход, вердикт, потеря, шансы до/после), `best` (лучший ход и вариант SAN),
+  `refutation` (ответ соперника, оценка, линия опровержения с ходом-кандидатом),
+  `alternatives` (MultiPV-линии или принятые ходы из сохранённой ошибки), `answer` (заголовок,
+  абзацы, факты) и `suggestedQuestions`. Вопросы: `auto`, `why_played`, `why_best`, `what_if`
+  (нужен `candidate` SAN/UCI), `threat`; `free`/неизвестный — 422. 404 — нет партии, 409 —
+  анализ ещё не завершён, 422 — нелегальный ход/неверный запрос/FEN, 503 — нет Stockfish.
 
 Ошибки: 422 — неверные параметры (включая неполный или некорректный диапазон рейтинга,
-неизвестный дебют, некорректный путь теории, настройки анализа, PGN, FEN и поля профиля),
-404 — пустая выборка, позиция вне книги или нет партии, 409 — конфликт анализа/удаления,
-503 — нет файла базы (`puzzles.sqlite`, `opening_book.sqlite`, `games.sqlite`), файл книги или
-базы профиля повреждён, нет Stockfish или он вернул ошибку.
+неизвестный дебют, некорректный путь теории, настройки анализа, PGN, FEN, поля профиля и
+запрос учителя), 404 — пустая выборка, позиция вне книги, нет партии или хода,
+409 — конфликт анализа/удаления или анализ учителя ещё не готов, 503 — нет файла базы
+(`puzzles.sqlite`, `opening_book.sqlite`, `games.sqlite`), файл книги или базы профиля
+повреждён, нет Stockfish или он вернул ошибку.
 
 ## Проверка
 
 ```powershell
-cd backend;  ..\.venv\Scripts\python -m pytest -q        # 428 тестов (реальная база, 54 дебютные выборки, диапазоны рейтинга, Glicko-2, профиль и время, адаптивная выдача, книга теории и рокировки, импорт PGN, анализ партий, ошибки, live-оценка и лучший ход движка)
-cd frontend; npm test                                     # 97 тестов (логика задачи, статусы и перезапуск, история ходов и просмотр решения, разбор строк теории дебютов и шаги вариантов, история и кликабельные ходы теории, оценка и её форматирование, форматирование времени, тренировка ошибок, продолжение варианта и оценка ходов, подсказки, рейтинг, статистика, теория дебютов, ошибки сети)
+cd backend;  ..\.venv\Scripts\python -m pytest -q        # 439 тестов (реальная база, 54 дебютные выборки, диапазоны рейтинга, Glicko-2, профиль и время, адаптивная выдача, книга теории и рокировки, импорт PGN, анализ партий, ошибки, ИИ-учитель и кэш, live-оценка и лучший ход движка)
+cd frontend; npm test                                     # 103 теста (логика задачи, статусы и перезапуск, история ходов и просмотр решения, разбор строк теории дебютов и шаги вариантов, история и кликабельные ходы теории, оценка и её форматирование, форматирование времени, помощники учителя, тренировка ошибок, продолжение варианта и оценка ходов, подсказки, рейтинг, статистика, теория дебютов, ошибки сети)
 cd frontend; npm run build                                # tsc + vite build
 cd frontend; npm run lint                                 # oxlint
 cd frontend; npm run e2e                                  # сквозной тест (нужны запущенные backend и frontend)
@@ -521,13 +548,19 @@ E2E-тест открывает приложение в headless Edge/Chrome (16
 сохранение рейтинга chess.com, рост рейтинга за решённую сложную задачу и снижение за
 открытый ответ на лёгкую, а также сброс профиля вместе со статистикой. Отдельно проверяется,
 что после хода и ответа соперника выделение фигуры и подсказки ходов не сбрасываются, пока
-идёт таймер решения.
+идёт таймер решения. В «Анализе партий» E2E проверяет ИИ-учителя: панель скрыта до ответа,
+вопрос «Почему лучший ход?» показывает факты и абзацы, клик по линии открывает просмотр
+варианта на доске, вопрос о сыгранном ходе показывает потерянные шансы и линию опровержения,
+проверка хода из поля ввода даёт вердикт, повторный вопрос приходит из кэша.
 Скриншот: `$env:E2E_SCREENSHOT="C:\temp\shot.png"; npm run e2e`.
 
 ## Дальше
 
 - Алгоритм по слабым сторонам из ваших партий (сейчас адаптация — по рейтингу тренажёра,
   рейтингу chess.com, приёму и времени решения).
-- Анализ партий (полный обзор партии).
+- ИИ-учитель: следующий этап — отчёт по всем ходам партии (`game_move_reports`) и вкладка
+  «Разбор партии» с вопросами по любому ходу; затем опциональный слой локальной LLM
+  (Qwen3-8B/14B через Ollama) для перефразировки фактов с валидатором и откатом к
+  детерминированному ответу (план — в `reports/ИИ учитель в анализе партий.md`).
 - Книга теории: сборка с объединённой статистикой «мастера + Lichess» по токену, другие дебюты
   и системы, проверка книжных ходов движком Stockfish.

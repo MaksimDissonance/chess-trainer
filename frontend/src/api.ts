@@ -337,6 +337,131 @@ export interface GameMistakesResponse {
   mistakes: GameMistake[];
 }
 
+// ---------- ИИ-учитель по фактам Stockfish ----------
+
+export type CoachQuestion = 'auto' | 'why_played' | 'why_best' | 'what_if' | 'threat';
+export type CoachVerdict = 'best' | 'acceptable' | 'inaccuracy' | 'mistake' | 'blunder';
+
+export interface CoachAskInput {
+  gameId?: number;
+  ply?: number;
+  fen?: string;
+  question?: CoachQuestion;
+  candidate?: string | null;
+}
+
+export interface CoachStatus {
+  llmEnabled: boolean;
+  llmAvailable: boolean;
+  model: string | null;
+  mode: string;
+}
+
+export interface CoachMeta {
+  source: string;
+  model: string | null;
+  cached: boolean;
+  engine: string | null;
+  movetimeMs: number;
+  multipv: number;
+  depth: number | null;
+}
+
+export interface CoachPosition {
+  fenBefore: string;
+  fenAfter: string | null;
+  ply: number | null;
+  moveNumber: number | null;
+  mover: PlayerColor;
+  playedUci: string | null;
+  playedSan: string | null;
+}
+
+export interface CoachTarget {
+  uci: string;
+  san: string;
+  verdict: CoachVerdict;
+  loss: number;
+  winForMoverBefore: number;
+  winForMoverAfter: number;
+  classification: string | null;
+}
+
+export interface CoachBest {
+  uci: string;
+  san: string;
+  rank: number;
+  winForMover: number;
+  pvSan: string[];
+}
+
+export interface CoachRefutation {
+  uci: string;
+  san: string;
+  winForMoverAfter: number;
+  scoreCp: number | null;
+  scoreMate: number | null;
+  pvSan: string[];
+}
+
+export interface CoachAlternative {
+  uci: string;
+  san: string;
+  winForMover: number | null;
+  loss: number | null;
+  accepted: boolean;
+  pvSan: string[];
+}
+
+export interface CoachFact {
+  label: string;
+  value: string;
+}
+
+export interface CoachAnswerText {
+  title: string;
+  paragraphs: string[];
+  facts: CoachFact[];
+}
+
+export interface CoachSuggestedQuestion {
+  intent: CoachQuestion;
+  label: string;
+  candidate: string | null;
+}
+
+export interface CoachAnswer {
+  meta: CoachMeta;
+  position: CoachPosition;
+  target: CoachTarget | null;
+  best: CoachBest;
+  refutation: CoachRefutation | null;
+  alternatives: CoachAlternative[];
+  answer: CoachAnswerText;
+  llmComment: string | null;
+  suggestedQuestions: CoachSuggestedQuestion[];
+}
+
+export async function fetchCoachStatus(): Promise<CoachStatus> {
+  const response = await fetch('/api/coach/status');
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as CoachStatus;
+}
+
+export async function askCoach(
+  input: CoachAskInput,
+  signal?: AbortSignal,
+): Promise<CoachAnswer> {
+  const response = await fetch('/api/coach/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as CoachAnswer;
+}
+
 export async function fetchEval(fen: string, signal?: AbortSignal): Promise<EvalScore> {
   const query = new URLSearchParams({ fen });
   const response = await fetch(`/api/eval?${query.toString()}`, { signal });

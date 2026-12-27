@@ -20,6 +20,7 @@ from .config import (
     difficulty_for_range,
     validate_rating_range,
 )
+from .coach_service import CoachError, CoachService
 from .db import PuzzleDBError, connect, default_db_path
 from .profile_db import connect_profile, default_profile_db_path
 from .profile_service import (
@@ -53,6 +54,9 @@ from .schemas import (
     AnyMotifOut,
     AttemptIn,
     AttemptResultOut,
+    CoachAnswerOut,
+    CoachAskIn,
+    CoachStatusOut,
     DifficultyOut,
     EngineMoveOut,
     EngineStatusOut,
@@ -154,6 +158,7 @@ def create_app(
     profile_db_path: Path | None = None,
     game_manager: GameAnalysisManager | None = None,
     live_evaluator: LiveEvaluator | None = None,
+    coach_service: CoachService | None = None,
 ) -> FastAPI:
     application = FastAPI(title="Шахматный тренер API")
     application.state.db_path = db_path or default_db_path()
@@ -168,6 +173,9 @@ def create_app(
         application.state.games_db_path
     )
     application.state.live_evaluator = live_evaluator or LiveEvaluator()
+    application.state.coach_service = coach_service or CoachService(
+        application.state.games_db_path
+    )
 
     def open_db():
         try:
@@ -578,6 +586,28 @@ def create_app(
         except sqlite3.Error as exc:
             raise games_unavailable(exc) from exc
         return GameMistakesOut(game_id=game_id, mistakes=mistakes)
+
+    # ---------- Учитель по фактам Stockfish ----------
+
+    @application.get("/api/coach/status", response_model=CoachStatusOut)
+    def coach_status() -> CoachStatusOut:
+        return application.state.coach_service.engine_status()
+
+    @application.post("/api/coach/ask", response_model=CoachAnswerOut)
+    def coach_ask(payload: CoachAskIn) -> CoachAnswerOut:
+        try:
+            return application.state.coach_service.ask(payload)
+        except CoachError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except InvalidFenError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except EngineUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"База партий повреждена или недоступна ({exc}).",
+            ) from exc
 
     @application.get("/api/eval", response_model=EvalOut)
     def eval_position(fen: str = "") -> EvalOut:

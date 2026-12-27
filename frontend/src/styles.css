@@ -2486,3 +2486,161 @@ button {
   color: var(--muted);
   font-size: 11.5px;
 }
+
+/* ---------- ИИ-учитель в анализе партий ---------- */
+
+.coach-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid rgba(129, 182, 76, 0.28);
+  border-radius: 10px;
+  background: var(--inset-bg);
+}
+
+.coach-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.coach-panel__title {
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.coach-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.coach-badge--cached {
+  background: #3c3a38;
+  color: var(--muted);
+}
+
+.coach-panel__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.coach-questions,
+.coach-candidates,
+.coach-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coach-question {
+  padding: 7px 11px;
+  border: 1px solid #44423f;
+  border-radius: 8px;
+  background: #33312e;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.coach-question:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.coach-question:disabled,
+.coach-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.coach-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coach-answer__title {
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.coach-fact {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #33312e;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.coach-fact__label {
+  color: var(--muted);
+}
+
+.coach-answer__text {
+  margin: 0;
+  color: #e3e1de;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.coach-line {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.coach-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #4a4846;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.coach-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.coach-chip__san {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.coach-chip__hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.coach-loading {
+  color: var(--accent-text);
+  font-size: 13px;
+}
+
+.coach-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.coach-form__input {
+  flex: 1 1 220px;
+  width: auto;
+}

@@ -115,6 +115,7 @@ def import_pgn(
 
 
 def delete_game(con: sqlite3.Connection, game_id: int) -> bool:
+    con.execute("DELETE FROM coach_explanations WHERE game_id = ?", (game_id,))
     cursor = con.execute("DELETE FROM games WHERE id = ?", (game_id,))
     con.commit()
     return cursor.rowcount > 0
@@ -175,8 +176,9 @@ def is_analysis_active(con: sqlite3.Connection, game_id: int) -> bool:
 def mark_analysis_queued(
     con: sqlite3.Connection, game_id: int, settings, total: int
 ) -> None:
-    """Ставит анализ в очередь, сбрасывает старые ошибки; коммитит транзакцию."""
+    """Ставит анализ в очередь, сбрасывает старые ошибки и кэш учителя; коммитит транзакцию."""
     con.execute("DELETE FROM game_mistakes WHERE game_id = ?", (game_id,))
+    con.execute("DELETE FROM coach_explanations WHERE game_id = ?", (game_id,))
     con.execute(
         """
         INSERT INTO game_analyses (
@@ -249,6 +251,34 @@ def recover_interrupted_analyses(con: sqlite3.Connection) -> int:
     )
     con.commit()
     return int(cursor.rowcount)
+
+
+def get_cached_coach_answer(con: sqlite3.Connection, cache_key: str) -> str | None:
+    row = con.execute(
+        "SELECT payload_json FROM coach_explanations WHERE cache_key = ?", (cache_key,)
+    ).fetchone()
+    return str(row["payload_json"]) if row is not None else None
+
+
+def save_cached_coach_answer(
+    con: sqlite3.Connection,
+    cache_key: str,
+    game_id: int | None,
+    ply: int | None,
+    kind: str,
+    payload_json: str,
+) -> None:
+    con.execute(
+        """
+        INSERT INTO coach_explanations(cache_key, game_id, ply, kind, payload_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json,
+            game_id = excluded.game_id, ply = excluded.ply, kind = excluded.kind,
+            created_at = excluded.created_at
+        """,
+        (cache_key, game_id, ply, kind, payload_json, _now()),
+    )
+    con.commit()
 
 
 def insert_mistakes(

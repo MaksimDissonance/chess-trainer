@@ -11,6 +11,7 @@ import {
   type GameAttemptState,
 } from '../puzzle/games';
 import type { GamesTrainer } from '../puzzle/useGamesTrainer';
+import { CoachPanel } from './CoachPanel';
 import { EngineContinuationView } from './EngineContinuationView';
 import { ReviewNav, SolutionLine } from './SolutionLine';
 
@@ -143,6 +144,7 @@ function AnalysisCard({
           {Math.round(task.loss)}%
         </span>
       </div>
+      <CoachPanel task={task} trainer={trainer} />
     </div>
   );
 }

@@ -979,6 +979,7 @@ try {
     // Даём доиграть анимации ходов (300 мс), чтобы клики не попали в середину движения фигуры.
     await sleep(380);
     await clickSquare(from);
+    await sleep(80);
     await clickSquare(to);
     if (promotion) {
       await page.locator('.promotion-choice').first().waitFor({ timeout: 3000 });
@@ -1753,6 +1754,7 @@ try {
   await page.waitForFunction((text) => (document.querySelector('.panel--games .status-text')?.textContent ?? '') === text, taskSideText, { timeout: 5000 });
   assert((await page.locator('.eval-bar').getAttribute('data-orientation')) === task.color, 'доска не развёрнута за сторону ошибки');
   await page.locator('.eval-bar[data-eval="ready"]').waitFor({ timeout: 5000 });
+  assert((await page.locator('.coach-panel').count()) === 0, 'учитель не должен показываться до ответа на задачу');
   const evalBeforeTask = await page.locator('.eval-bar').getAttribute('data-white-win');
 
   // Неверный ход: крестик, подсветка, без отката, кнопка «↻ Перезапустить задачу», стрелки истории.
@@ -1877,6 +1879,89 @@ try {
   assert((await page.locator('.panel--games .status-text').innerText()).includes('Верно!'), 'после выхода из продолжения варианта не вернулся разбор');
   assert((await page.locator('.eval-bar__score').innerText()).trim().length > 0, 'в продолжении пропала числовая оценка');
   log('продолжение варианта: Stockfish ответил, лучший ход показан и сыгран, ход отмечен «лучший ход», стрелки истории, возврат к разбору');
+
+  // ИИ-учитель по фактам Stockfish: вопросы, разбор хода, кликабельные линии, кандидат, кэш.
+  await page.locator('.coach-panel').waitFor({ state: 'visible', timeout: 5000 });
+  const whyBestResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/coach/ask') && response.status() === 200,
+  );
+  await page.locator('.coach-panel').getByRole('button', { name: 'Почему лучший ход?', exact: true }).click();
+  const whyBestAnswer = await (await whyBestResponse).json();
+  await page.locator('.coach-answer').waitFor({ state: 'visible', timeout: 5000 });
+  assert(
+    (await page.locator('.coach-answer__title').innerText()).includes(`Лучший ход — ${task.bestSan}`),
+    `учитель не объяснил лучший ход ${task.bestSan}`,
+  );
+  assert(whyBestAnswer.best.san === task.bestSan, 'ответ учителя не совпал с лучшим ходом задачи');
+  const coachFacts = await page.locator('.coach-fact').allInnerTexts();
+  assert(
+    coachFacts.some((text) => text.includes('Лучший ход:') && text.includes(task.bestSan)),
+    `в фактах учителя нет лучшего хода: ${JSON.stringify(coachFacts)}`,
+  );
+  assert(
+    (await page.locator('.coach-answer__text').first().innerText()).includes(task.bestSan),
+    'в тексте учителя нет лучшего хода',
+  );
+  const coachLineButtons = page.locator('.coach-panel .coach-line .solution-move');
+  assert((await coachLineButtons.count()) > 0, 'в ответе учителя нет кликабельной линии Stockfish');
+  await coachLineButtons.first().click();
+  await page.locator('.game-preview-bar').waitFor({ state: 'visible', timeout: 3000 });
+  assert(
+    (await page.locator('.game-preview-bar').innerText()).includes('вариант Stockfish'),
+    'клик по линии учителя не открыл просмотр варианта',
+  );
+  await page.locator('.panel--games').getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
+  await page.locator('.game-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
+
+  const whyPlayedResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/coach/ask') && response.status() === 200,
+  );
+  await page
+    .locator('.coach-panel')
+    .getByRole('button', { name: `Почему ${task.playedSan} — ошибка?`, exact: true })
+    .click();
+  const whyPlayedAnswer = await (await whyPlayedResponse).json();
+  await page.waitForFunction(
+    (san) => (document.querySelector('.coach-answer__title')?.textContent ?? '').includes(san),
+    task.playedSan,
+    { timeout: 5000 },
+  );
+  assert(whyPlayedAnswer.target && whyPlayedAnswer.target.san === task.playedSan, 'учитель разобрал не сыгранный ход');
+  assert(
+    whyPlayedAnswer.refutation && whyPlayedAnswer.refutation.pvSan.length > 0,
+    'учитель не показал линию опровержения',
+  );
+  const coachText = (await page.locator('.coach-panel').innerText()).toLowerCase();
+  assert(coachText.includes('опровержение:'), 'в панели учителя нет линии опровержения');
+  assert(coachText.includes('потеря:'), 'в панели учителя нет потери шансов');
+
+  // Проверка произвольного хода через поле ввода (лучший ход → вердикт «лучший»).
+  const customCoachResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/coach/ask') && response.status() === 200,
+  );
+  await page.getByLabel('Другой ход для проверки').fill(task.bestSan);
+  await page.locator('.coach-panel').getByRole('button', { name: 'Проверить ход', exact: true }).click();
+  const customCoachAnswer = await (await customCoachResponse).json();
+  assert(customCoachAnswer.target && customCoachAnswer.target.verdict === 'best', 'учитель не распознал лучший ход в поле кандидата');
+  await page.waitForFunction(
+    (san) => (document.querySelector('.coach-answer__title')?.textContent ?? '').includes(`Ход ${san} — лучший`),
+    task.bestSan,
+    { timeout: 5000 },
+  );
+  assert(
+    (await page.locator('.coach-chip').count()) >= 2,
+    'в ответе учителя нет чипов ходов для быстрой проверки',
+  );
+
+  // Повторный вопрос берётся из кэша и помечается бейджем.
+  const cachedCoachResponse = page.waitForResponse(
+    (response) => response.url().includes('/api/coach/ask') && response.status() === 200,
+  );
+  await page.locator('.coach-panel').getByRole('button', { name: 'Почему лучший ход?', exact: true }).click();
+  const cachedPayload = await (await cachedCoachResponse).json();
+  assert(cachedPayload.meta.cached === true, 'повторный вопрос учителю не взят из кэша');
+  await page.locator('.coach-badge--cached').waitFor({ state: 'visible', timeout: 5000 });
+  log('ИИ-учитель: лучший ход, разбор сыгранного хода с опровержением, кандидат из поля, кликабельные линии и кэш');
 
   // Последняя (единственная в фильтре) задача: «Следующая ошибка» → «Все ошибки пройдены» → «Начать заново».
   await page.locator('.panel--games').getByRole('button', { name: 'Следующая ошибка', exact: true }).click();
