@@ -301,11 +301,8 @@ export interface ImportGamesResult {
 }
 
 export interface GameAnalysisSettings {
+  /** Пользователь выбирает только сторону анализа; пороги и время — системные константы. */
   side: GameSide;
-  inaccuracy: number;
-  mistake: number;
-  blunder: number;
-  movetimeMs: number;
 }
 
 export interface GameMistake {

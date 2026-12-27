@@ -1653,9 +1653,14 @@ try {
   assert((await page.getByRole('tab', { name: 'Тренировка ошибок', exact: true }).count()) === 1, 'нет вкладки «Тренировка ошибок»');
   await page.locator('.eval-bar').waitFor({ state: 'visible', timeout: 5000 });
 
+  // Пороги и время анализа — системные константы, в интерфейсе их нет.
+  assert((await page.locator('.game-thresholds').count()) === 0, 'блок порогов/времени анализа не должен показываться');
+  assert((await page.getByLabel('Время на позицию, мс').count()) === 0, 'поле времени анализа не должно показываться');
+  assert((await page.getByLabel('Неточность, %').count()) === 0, 'поле порога неточности не должно показываться');
+  assert((await page.getByLabel('Ошибка, %').count()) === 0, 'поле порога ошибки не должно показываться');
+  assert((await page.getByLabel('Зевок, %').count()) === 0, 'поле порога зевка не должно показываться');
   // Ник «alice» должен подсветить сторону Alice в обеих партиях (за белых и за чёрных).
   await page.getByLabel('Мой ник на chess.com').fill('alice');
-  await page.getByLabel('Время на позицию, мс').fill('150');
   const stamp = Date.now();
   const gamesPgn = `[Event "E2E ${stamp} A"]
 [Site "https://www.chess.com/game/live/1"]

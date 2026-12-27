@@ -1786,7 +1786,6 @@ button {
 }
 
 .text-input,
-.number-input,
 .game-import__text {
   width: 100%;
   padding: 8px 10px;
@@ -1799,44 +1798,15 @@ button {
 }
 
 .text-input:focus-visible,
-.number-input:focus-visible,
 .game-import__text:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-
-.number-input {
-  padding: 7px 6px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 .game-settings {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.game-thresholds {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.game-threshold {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.game-threshold:last-child {
-  grid-column: 1 / -1;
-}
-
-.game-threshold .field__label {
-  white-space: nowrap;
-  font-size: 10.5px;
 }
 
 .game-import {

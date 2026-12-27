@@ -1,11 +1,10 @@
 import { useRef, useState } from 'react';
-import type { GameAnalysisSettings, GameMistake, GameSide, GameSummary, PlayerColor } from '../api';
+import type { GameMistake, GameSide, GameSummary, PlayerColor } from '../api';
 import { formatEvalScore } from '../puzzle/eval';
 import { formatSolveTime } from '../puzzle/time';
 import {
   classificationLabel,
   classificationTone,
-  GAME_LIMITS,
   gameStatusText,
   isMySide,
   type GameAttemptState,
@@ -176,11 +175,6 @@ function GamesListView({ trainer }: GamesPanelProps) {
     }
   }
 
-  const updateNumber = (key: keyof GameAnalysisSettings, value: number, min: number, max: number) => {
-    if (!Number.isFinite(value)) return;
-    trainer.updateSettings({ [key]: Math.max(min, Math.min(max, value)) });
-  };
-
   return (
     <>
       <div className="game-settings">
@@ -214,75 +208,6 @@ function GamesListView({ trainer }: GamesPanelProps) {
             ))}
           </div>
         </div>
-        <div className="game-thresholds">
-          <label className="game-threshold">
-            <span className="field__label">Неточность, %</span>
-            <input
-              type="number"
-              className="number-input"
-              min={GAME_LIMITS.minThreshold}
-              max={GAME_LIMITS.maxThreshold}
-              step={1}
-              value={trainer.settings.inaccuracy}
-              onChange={(e) =>
-                updateNumber('inaccuracy', e.target.valueAsNumber, GAME_LIMITS.minThreshold, GAME_LIMITS.maxThreshold)
-              }
-            />
-          </label>
-          <label className="game-threshold">
-            <span className="field__label">Ошибка, %</span>
-            <input
-              type="number"
-              className="number-input"
-              min={GAME_LIMITS.minThreshold}
-              max={GAME_LIMITS.maxThreshold}
-              step={1}
-              value={trainer.settings.mistake}
-              onChange={(e) =>
-                updateNumber('mistake', e.target.valueAsNumber, GAME_LIMITS.minThreshold, GAME_LIMITS.maxThreshold)
-              }
-            />
-          </label>
-          <label className="game-threshold">
-            <span className="field__label">Зевок, %</span>
-            <input
-              type="number"
-              className="number-input"
-              min={GAME_LIMITS.minThreshold}
-              max={GAME_LIMITS.maxThreshold}
-              step={1}
-              value={trainer.settings.blunder}
-              onChange={(e) =>
-                updateNumber('blunder', e.target.valueAsNumber, GAME_LIMITS.minThreshold, GAME_LIMITS.maxThreshold)
-              }
-            />
-          </label>
-          <label className="game-threshold">
-            <span className="field__label">Время на позицию, мс</span>
-            <input
-              type="number"
-              className="number-input"
-              min={GAME_LIMITS.minMovetimeMs}
-              max={GAME_LIMITS.maxMovetimeMs}
-              step={100}
-              value={trainer.settings.movetimeMs}
-              onChange={(e) =>
-                updateNumber(
-                  'movetimeMs',
-                  Math.round(e.target.valueAsNumber),
-                  GAME_LIMITS.minMovetimeMs,
-                  GAME_LIMITS.maxMovetimeMs,
-                )
-              }
-            />
-          </label>
-        </div>
-        <p className="field__hint game-thresholds__hint">
-          Пороги — на сколько процентных пунктов упали ваши шансы на победу после хода: от 10 —
-          неточность, от 20 — ошибка, от 30 — зевок (в тренировку ошибок попадают ошибки и
-          зевки). «Время на позицию» — сколько миллисекунд Stockfish думает над каждой позицией
-          при анализе (500 мс = 0,5 секунды; больше — точнее, но медленнее).
-        </p>
       </div>
 
       <div className="game-import">

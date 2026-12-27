@@ -12,18 +12,18 @@ import type { PromoPiece } from './session';
 
 export const DEFAULT_GAME_SETTINGS: GameAnalysisSettings = {
   side: 'both',
-  inaccuracy: 10,
-  mistake: 20,
-  blunder: 30,
-  movetimeMs: 500,
 };
 
-export const GAME_LIMITS = {
-  minThreshold: 1,
-  maxThreshold: 100,
-  minMovetimeMs: 100,
-  maxMovetimeMs: 5000,
-};
+/**
+ * Настройки анализа из localStorage: пользователь может выбрать только сторону.
+ * Пороги (10/20/30 п.п.) и время на позицию (500 мс) заданы системой в backend
+ * (`evaluation.py`) и не должны переопределяться из интерфейса.
+ */
+export function parseGameSettings(raw: unknown): GameAnalysisSettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_GAME_SETTINGS };
+  const side = (raw as { side?: unknown }).side;
+  return { side: side === 'white' || side === 'black' ? side : 'both' };
+}
 
 export function classificationLabel(classification: GameClassification): string {
   switch (classification) {

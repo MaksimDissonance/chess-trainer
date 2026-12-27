@@ -21,7 +21,7 @@ import {
   DEFAULT_GAME_SETTINGS,
   gameHistoryLength,
   gameHistoryPosition,
-  GAME_LIMITS,
+  parseGameSettings,
   restartGameAttempt,
   revealGameAttempt,
   startGameAttempt,
@@ -60,31 +60,11 @@ function writeSetting(key: string, value: string): void {
   }
 }
 
-function normalizeSettings(raw: unknown): GameAnalysisSettings {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_GAME_SETTINGS };
-  const data = raw as Record<string, unknown>;
-  const side = data.side === 'white' || data.side === 'black' || data.side === 'both' ? data.side : 'both';
-  const toNumber = (value: unknown, fallback: number) =>
-    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-  let inaccuracy = toNumber(data.inaccuracy, DEFAULT_GAME_SETTINGS.inaccuracy);
-  let mistake = toNumber(data.mistake, DEFAULT_GAME_SETTINGS.mistake);
-  let blunder = toNumber(data.blunder, DEFAULT_GAME_SETTINGS.blunder);
-  let movetimeMs = toNumber(data.movetimeMs, DEFAULT_GAME_SETTINGS.movetimeMs);
-  inaccuracy = Math.max(GAME_LIMITS.minThreshold, Math.min(GAME_LIMITS.maxThreshold, inaccuracy));
-  mistake = Math.max(inaccuracy, Math.min(GAME_LIMITS.maxThreshold, mistake));
-  blunder = Math.max(mistake, Math.min(GAME_LIMITS.maxThreshold, blunder));
-  movetimeMs = Math.max(
-    GAME_LIMITS.minMovetimeMs,
-    Math.min(GAME_LIMITS.maxMovetimeMs, Math.round(movetimeMs)),
-  );
-  return { side, inaccuracy, mistake, blunder, movetimeMs };
-}
-
 function loadSettings(): GameAnalysisSettings {
   const raw = readSetting(STORAGE_SETTINGS);
   if (!raw) return { ...DEFAULT_GAME_SETTINGS };
   try {
-    return normalizeSettings(JSON.parse(raw));
+    return parseGameSettings(JSON.parse(raw));
   } catch {
     return { ...DEFAULT_GAME_SETTINGS };
   }
@@ -438,7 +418,7 @@ export function useGamesTrainer(
 
   function updateSettings(partial: Partial<GameAnalysisSettings>): void {
     setSettings((prev) => {
-      const next = normalizeSettings({ ...prev, ...partial });
+      const next = parseGameSettings({ ...prev, ...partial });
       writeSetting(STORAGE_SETTINGS, JSON.stringify(next));
       return next;
     });

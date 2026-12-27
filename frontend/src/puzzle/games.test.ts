@@ -15,6 +15,7 @@ import {
   gameStatusText,
   gradeContinuationMove,
   isMySide,
+  parseGameSettings,
   restartGameAttempt,
   revealGameAttempt,
   startContinuationState,
@@ -211,14 +212,23 @@ describe('попытка: player → wrong → restart / solved / revealed', () 
     });
   });
 
-  it('настройки по умолчанию совпадают с дизайном', () => {
-    expect(DEFAULT_GAME_SETTINGS).toEqual({
-      side: 'both',
-      inaccuracy: 10,
-      mistake: 20,
-      blunder: 30,
-      movetimeMs: 500,
-    });
+  it('пороги анализа задаются системой, в настройках пользователя только сторона', () => {
+    expect(DEFAULT_GAME_SETTINGS).toEqual({ side: 'both' });
+  });
+
+  it('из сохранённых настроек берётся только сторона, старые пороги и время игнорируются', () => {
+    expect(parseGameSettings(null)).toEqual({ side: 'both' });
+    expect(
+      parseGameSettings({
+        side: 'white',
+        inaccuracy: 1,
+        mistake: 2,
+        blunder: 3,
+        movetimeMs: 50,
+      }),
+    ).toEqual({ side: 'white' });
+    expect(parseGameSettings({ side: 'black', inaccuracy: 'bad' })).toEqual({ side: 'black' });
+    expect(parseGameSettings({ side: 'weird' })).toEqual({ side: 'both' });
   });
 });
 
