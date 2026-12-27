@@ -2596,6 +2596,13 @@ button {
   line-height: 1.5;
 }
 
+.coach-move-link {
+  padding: 0 2px;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
 .coach-line {
   display: flex;
   flex-direction: column;

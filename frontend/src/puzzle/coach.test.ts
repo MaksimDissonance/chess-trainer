@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CoachAnswer } from '../api';
 import {
   buildCandidateChips,
+  buildCoachTextSegments,
   buildSanPreview,
   formatCoachLoss,
   verdictLabel,
@@ -117,5 +118,91 @@ describe('coach helpers', () => {
     const preview = buildSanPreview(START, ['e4', 'e5'], 99);
     expect(preview?.step).toBe(2);
     expect(buildSanPreview(START, ['e4', 'e5'], 0)?.step).toBe(1);
+  });
+
+  it('делает названия ходов кликабельными в абзаце о лучшем ходе', () => {
+    const data = answer({
+      best: { uci: 'e2e4', san: 'e4', rank: 1, winForMover: 51.8, pvSan: ['e4', 'e5', 'Nf3'] },
+    });
+    const segments = buildCoachTextSegments(
+      data,
+      'Лучший ход по Stockfish — e4. Шансы белых: 52%. Главный вариант: e4 e5 Nf3.',
+      'paragraph',
+    );
+    const moves = segments.filter((item) => item.move).map((item) => item.text);
+    expect(moves).toEqual(['e4', 'e4', 'e5', 'Nf3']);
+    const firstMove = segments.find((item) => item.move)!;
+    expect(firstMove.move).toMatchObject({
+      fen: START,
+      line: ['e4', 'e5', 'Nf3'],
+      moveIndex: 0,
+      lineKind: 'best',
+    });
+    const lastMove = segments.filter((item) => item.move).at(-1)!;
+    expect(lastMove.move).toMatchObject({ moveIndex: 2, lineKind: 'best' });
+    // обычный текст сохраняется как текст, не-ходы не становятся кнопками
+    expect(segments.map((item) => item.text).join('')).toBe(
+      'Лучший ход по Stockfish — e4. Шансы белых: 52%. Главный вариант: e4 e5 Nf3.',
+    );
+    expect(
+      buildCoachTextSegments(data, 'Упражнение 15, оценка 0.3.', 'paragraph').every((item) => !item.move),
+    ).toBe(true);
+  });
+
+  it('в опровержении кликабельны и сыгранный ход, и ответ соперника, и продолжение линии', () => {
+    const data = answer({
+      position: {
+        fenBefore: START,
+        fenAfter: null,
+        ply: 0,
+        moveNumber: 1,
+        mover: 'white',
+        playedUci: 'f2f3',
+        playedSan: 'f3',
+      },
+      refutation: {
+        uci: 'd7d5',
+        san: 'd5',
+        winForMoverAfter: 40.9,
+        scoreCp: -100,
+        scoreMate: null,
+        pvSan: ['f3', 'd5', 'd4'],
+      },
+    });
+    const text =
+      'После f3 шансы белых меняются. Соперник отвечает d5. Вариант опровержения: f3 d5 d4.';
+    const moves = buildCoachTextSegments(data, text, 'paragraph').filter((item) => item.move);
+    expect(moves.map((item) => item.text)).toEqual(['f3', 'd5', 'f3', 'd5', 'd4']);
+    expect(moves.every((item) => item.move?.lineKind === 'refutation')).toBe(true);
+    expect(moves[0].move).toMatchObject({ moveIndex: 0, line: ['f3', 'd5', 'd4'] });
+    expect(moves[1].move).toMatchObject({ moveIndex: 1 });
+    expect(moves[4].move).toMatchObject({ moveIndex: 2 });
+  });
+
+  it('отдельный допустимый ход в списке альтернатив кликабелен от исходной позиции', () => {
+    const data = answer();
+    const segments = buildCoachTextSegments(
+      data,
+      'Кроме того, в пределах порога неточности допустимы: d4.',
+      'paragraph',
+    );
+    const move = segments.find((item) => item.move)!;
+    expect(move.text).toBe('d4');
+    expect(move.move).toMatchObject({
+      fen: START,
+      line: ['d4'],
+      moveIndex: 0,
+      lineKind: null,
+    });
+  });
+
+  it('распознаёт рокировку с шахом в тексте учителя', () => {
+    const data = answer({
+      best: { uci: 'e1g1', san: 'O-O+', rank: 1, winForMover: 60, pvSan: ['O-O+'] },
+    });
+    const segments = buildCoachTextSegments(data, 'Лучший ход — O-O+.', 'title');
+    const move = segments.find((item) => item.move);
+    expect(move?.text).toBe('O-O+');
+    expect(move?.move).toMatchObject({ line: ['O-O+'], moveIndex: 0 });
   });
 });

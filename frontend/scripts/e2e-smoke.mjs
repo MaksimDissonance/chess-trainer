@@ -1935,6 +1935,22 @@ try {
   assert(coachText.includes('опровержение:'), 'в панели учителя нет линии опровержения');
   assert(coachText.includes('потеря:'), 'в панели учителя нет потери шансов');
 
+  // Названия ходов в тексте учителя кликабельны и показывают позицию на доске.
+  assert(
+    (await page.locator('.coach-answer__title .coach-move-link').count()) > 0,
+    'название хода в заголовке учителя не кликабельно',
+  );
+  const inlineMoveLinks = page.locator('.coach-answer__text .coach-move-link');
+  assert((await inlineMoveLinks.count()) > 0, 'в тексте учителя нет кликабельных названий ходов');
+  await inlineMoveLinks.first().click();
+  await page.locator('.game-preview-bar').waitFor({ state: 'visible', timeout: 3000 });
+  assert(
+    (await page.locator('.game-preview-bar').innerText()).includes('вариант Stockfish'),
+    'клик по названию хода в тексте учителя не открыл просмотр варианта',
+  );
+  await page.locator('.panel--games').getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
+  await page.locator('.game-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
+
   // Проверка произвольного хода через поле ввода (лучший ход → вердикт «лучший»).
   const customCoachResponse = page.waitForResponse(
     (response) => response.url().includes('/api/coach/ask') && response.status() === 200,

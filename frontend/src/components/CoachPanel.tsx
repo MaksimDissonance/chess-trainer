@@ -1,9 +1,47 @@
 import { useState, type FormEvent } from 'react';
-import type { CoachQuestion, GameMistake } from '../api';
-import { buildCandidateChips } from '../puzzle/coach';
+import type { CoachAnswer, CoachQuestion, GameMistake } from '../api';
+import {
+  buildCandidateChips,
+  buildCoachTextSegments,
+  type CoachMoveTarget,
+  type CoachTextMode,
+} from '../puzzle/coach';
 import { useGameCoach } from '../puzzle/useGameCoach';
 import type { GamesTrainer } from '../puzzle/useGamesTrainer';
 import { SolutionLine } from './SolutionLine';
+
+function CoachRichText({
+  answer,
+  text,
+  mode,
+  onMove,
+}: {
+  answer: CoachAnswer;
+  text: string;
+  mode: CoachTextMode;
+  onMove: (move: CoachMoveTarget) => void;
+}) {
+  const segments = buildCoachTextSegments(answer, text, mode);
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.move ? (
+          <button
+            key={index}
+            type="button"
+            className="move-link coach-move-link"
+            title={`Показать на доске: ${segment.text}`}
+            onClick={() => onMove(segment.move!)}
+          >
+            {segment.text}
+          </button>
+        ) : (
+          <span key={index}>{segment.text}</span>
+        ),
+      )}
+    </>
+  );
+}
 
 interface CoachPanelProps {
   task: GameMistake;
@@ -54,6 +92,17 @@ export function CoachPanel({ task, trainer }: CoachPanelProps) {
     setCustomMove('');
   }
 
+  function showMove(move: CoachMoveTarget): void {
+    if (move.lineKind === 'best') {
+      setActiveLine({ kind: 'best', step: move.moveIndex + 1 });
+    } else if (move.lineKind === 'refutation') {
+      setActiveLine({ kind: 'refutation', step: move.moveIndex + 1 });
+    } else {
+      setActiveLine(null);
+    }
+    trainer.previewCoachLine(move.fen, move.line, move.moveIndex);
+  }
+
   const chips = answer ? buildCandidateChips(answer) : [];
 
   return (
@@ -88,19 +137,37 @@ export function CoachPanel({ task, trainer }: CoachPanelProps) {
 
       {answer && (
         <div className="coach-answer" data-coach-answer>
-          <div className="coach-answer__title">{answer.answer.title}</div>
+          <div className="coach-answer__title">
+            <CoachRichText
+              answer={answer}
+              text={answer.answer.title}
+              mode="title"
+              onMove={showMove}
+            />
+          </div>
           {answer.answer.facts.length > 0 && (
             <div className="coach-facts">
               {answer.answer.facts.map((fact) => (
                 <span key={fact.label} className="coach-fact">
-                  <span className="coach-fact__label">{fact.label}:</span> {fact.value}
+                  <span className="coach-fact__label">{fact.label}:</span>{' '}
+                  <CoachRichText
+                    answer={answer}
+                    text={fact.value}
+                    mode="fact"
+                    onMove={showMove}
+                  />
                 </span>
               ))}
             </div>
           )}
           {answer.answer.paragraphs.map((paragraph, index) => (
             <p key={index} className="coach-answer__text">
-              {paragraph}
+              <CoachRichText
+                answer={answer}
+                text={paragraph}
+                mode="paragraph"
+                onMove={showMove}
+              />
             </p>
           ))}
           {answer.best.pvSan.length > 0 && (
