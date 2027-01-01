@@ -468,10 +468,16 @@ button {
   gap: 14px;
   min-width: 320px;
   max-width: 420px;
+  /* Панель не удлиняет страницу: при нехватке места прокручивается сама,
+     а доска и заголовок остаются на месте (важно для кликов по доске). */
+  max-height: var(--board-size);
+  overflow-y: auto;
   padding: 18px 18px 20px;
   border: 1px solid rgba(255, 255, 255, 0.04);
   border-radius: 12px;
   background: var(--panel-bg);
+  scrollbar-width: thin;
+  scrollbar-color: #4a4846 transparent;
 }
 
 .panel__title {
@@ -2379,32 +2385,54 @@ button {
   color: var(--warning);
 }
 
-.solve-options {
+.solve-options__summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  user-select: none;
+}
+
+.solve-options__summary:hover {
+  color: var(--text);
+}
+
+.solve-options__body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
+  margin-top: 6px;
 }
 
 .solve-options__row {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  align-items: center;
+  gap: 7px;
+}
+
+.solve-options__row > .field__label {
+  flex: 0 0 44px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .solve-options__choices {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .solve-option {
-  min-width: 34px;
-  padding: 5px 9px;
+  min-width: 26px;
+  padding: 4px 6px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--inset-bg);
   color: #c9c7c4;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2430,6 +2458,130 @@ button {
 .status-card--timeout .status-text {
   color: #f7d77a;
   font-weight: 700;
+}
+
+.review-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 9px;
+  background: var(--inset-bg);
+}
+
+.review-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  background: var(--inset-bg);
+}
+
+.review-box .field__label {
+  font-size: 11px;
+}
+
+.review-box .btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.review-box__head,
+.review-banner__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.review-banner .btn {
+  align-self: flex-start;
+}
+
+.field__label--row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.toggle--small {
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.toggle--small input {
+  width: 13px;
+  height: 13px;
+}
+
+.badge--review {
+  background: rgba(129, 182, 76, 0.16);
+  color: var(--accent-text);
+}
+
+.motif-reveal {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(129, 182, 76, 0.12);
+  color: #dcefc5;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.training-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  background: var(--inset-bg);
+}
+
+.training-stats .field__label {
+  font-size: 11px;
+}
+
+.training-stats__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: #c9c7c4;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.training-stats__row b {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.training-stats__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.training-stats__hint--ok {
+  color: var(--accent-text);
+}
+
+.training-stats__hint--low {
+  color: #f0b35c;
+}
+
+.training-stats__hint--high {
+  color: #7fb8ef;
 }
 
 .profile-rating-form {

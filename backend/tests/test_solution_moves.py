@@ -149,4 +149,14 @@ def test_solution_moves_filter_openings(tmp_path, opening_db):
     assert bad.status_code == 422
 
 
-FULL_SAMPLE = SAMPLE
+def test_puzzle_by_id_for_review_queue(tmp_path, sample_db):
+    client = _client(tmp_path / "by_id", sample_db)
+    source = SAMPLE[0]
+    response = client.get(f"/api/puzzles/{source['id']}")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["id"] == source["id"]
+    assert payload["rating"] == source["rating"]
+    assert (len(payload["moves"]) + 1) // 2 == 3
+    assert payload["motif"] in payload["themes"]
+    assert client.get("/api/puzzles/no-such-puzzle").status_code == 404

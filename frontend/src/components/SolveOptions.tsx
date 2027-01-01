@@ -1,6 +1,7 @@
 import {
   SOLUTION_MOVE_CHOICES,
   TIME_LIMIT_CHOICES,
+  formatTimeLimitLabel,
 } from '../puzzle/solveOptions';
 
 interface SolveOptionsProps {
@@ -20,11 +21,20 @@ export function SolveOptions({
   onSolutionMoves,
   onTimeLimit,
 }: SolveOptionsProps) {
+  const movesLabel =
+    solutionMoves === null
+      ? 'любое число ходов'
+      : `${solutionMoves} ${solutionMoves === 1 ? 'ход' : 'хода'}`;
+  const limitLabel = timeLimitSec === null ? 'без лимита' : formatTimeLimitLabel(timeLimitSec);
   return (
-    <div className="solve-options">
+    <details className="solve-options">
+      <summary className="solve-options__summary">
+        Параметры решения: {movesLabel} · {limitLabel}
+      </summary>
+      <div className="solve-options__body">
       <div className="solve-options__row">
         <span className="field__label" title="Сколько ходов должен сделать игрок в решении задачи">
-          Ходов в решении
+          Ходов:
         </span>
         <div className="solve-options__choices" role="group" aria-label="Ходов в решении">
           {SOLUTION_MOVE_CHOICES.map((value) => (
@@ -47,7 +57,7 @@ export function SolveOptions({
       </div>
       <div className="solve-options__row">
         <span className="field__label" title="Сколько времени отводится на одну задачу">
-          Лимит времени
+          Лимит:
         </span>
         <div className="solve-options__choices" role="group" aria-label="Лимит времени на задачу">
           {TIME_LIMIT_CHOICES.map((item) => (
@@ -68,6 +78,7 @@ export function SolveOptions({
           ))}
         </div>
       </div>
-    </div>
+      </div>
+    </details>
   );
 }

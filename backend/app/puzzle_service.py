@@ -149,6 +149,12 @@ def pick_puzzle(
     return _pick_by_seq(n, fetch, exclude, rng)
 
 
+def fetch_puzzle_by_id(con: sqlite3.Connection, puzzle_id: str) -> sqlite3.Row | None:
+    return con.execute(
+        f"SELECT {_PUZZLE_COLUMNS} FROM puzzles p WHERE p.id = ?", (puzzle_id,)
+    ).fetchone()
+
+
 def build_puzzle(row: sqlite3.Row, requested_motif: str, difficulty: str) -> PuzzleOut:
     uci = row["moves"].split()
     if not uci:

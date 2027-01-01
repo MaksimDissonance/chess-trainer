@@ -253,3 +253,90 @@ def test_recent_avg_duration_uses_last_five_solved(tmp_path, sample_db):
         assert recent_avg_duration_ms(con, "tactics", "pin") is None
     finally:
         con.close()
+
+
+def test_training_stats_splits_fresh_and_repeat_and_median_by_depth(tmp_path, sample_db):
+    client = _client(tmp_path, sample_db)
+    # Свежие задачи: p1 решена чисто (1 ход, 4 с), p2 ошибка (2 хода, 10 с), p3 сдана (revealed).
+    assert _attempt(client, puzzleId="p1", result="clean", durationMs=4_000, solutionMoves=1).status_code == 200
+    assert _attempt(client, puzzleId="p2", result="mistakes", durationMs=10_000, solutionMoves=2).status_code == 200
+    assert _attempt(client, puzzleId="p3", result="revealed", durationMs=30_000, solutionMoves=1).status_code == 200
+    # Повторы: p1 повторно (1 ход, 8 с, чисто), p2 повторно (2 хода, 20 с, ошибка).
+    assert _attempt(client, puzzleId="p1", result="clean", durationMs=8_000, solutionMoves=1).status_code == 200
+    assert _attempt(client, puzzleId="p2", result="mistakes", durationMs=20_000, solutionMoves=2).status_code == 200
+    # Другие типы задач и попытки без глубины в статистику тактики не попадают.
+    assert _attempt(
+        client,
+        kind="opening",
+        openingId="french",
+        puzzleId="o1",
+        motif=None,
+        puzzleRating=1200,
+        durationMs=1_000,
+    ).status_code == 200
+    assert _attempt(client, puzzleId="p1", result="clean", durationMs=99_000).status_code == 200
+
+    profile = client.get("/api/profile").json()
+    stats = profile["trainingStats"]
+    assert stats["freshAttempts"] == 3
+    assert stats["freshSolved"] == 2
+    assert stats["repeatAttempts"] == 3
+    assert stats["repeatSolved"] == 3
+    assert stats["depthMedians"] == [
+        {"moves": 1, "attempts": 2, "medianMs": 6_000},
+        {"moves": 2, "attempts": 2, "medianMs": 15_000},
+    ]
+
+
+def test_training_stats_empty_and_reset(tmp_path, sample_db):
+    client = _client(tmp_path, sample_db)
+    stats = client.get("/api/profile").json()["trainingStats"]
+    assert stats == {
+        "freshAttempts": 0,
+        "freshSolved": 0,
+        "repeatAttempts": 0,
+        "repeatSolved": 0,
+        "depthMedians": [],
+    }
+    _attempt(client, puzzleId="p1", durationMs=5_000, solutionMoves=2)
+    assert client.post("/api/profile/reset").json()["trainingStats"]["freshAttempts"] == 0
+
+
+@pytest.mark.parametrize("bad", [0, -1, 11, True, "2"])
+def test_attempt_solution_moves_validation(tmp_path, sample_db, bad):
+    client = _client(tmp_path, sample_db)
+    response = _attempt(client, solutionMoves=bad)
+    assert response.status_code == 422, response.text
+
+
+def test_profile_db_migrates_missing_solution_moves_column(tmp_path):
+    path = tmp_path / "old.sqlite"
+    con = connect_profile(path)
+    con.execute("DROP TABLE attempts")
+    con.execute(
+        """
+        CREATE TABLE attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            category TEXT NOT NULL,
+            motif TEXT,
+            opening_id TEXT,
+            puzzle_id TEXT,
+            puzzle_rating INTEGER,
+            result TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            score REAL,
+            rating_before REAL,
+            rating_after REAL,
+            rd_before REAL,
+            rd_after REAL
+        )
+        """
+    )
+    con.commit()
+    con.close()
+    con = connect_profile(path)
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(attempts)").fetchall()}
+    con.close()
+    assert "solution_moves" in columns

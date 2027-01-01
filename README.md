@@ -409,8 +409,9 @@ npm run dev
 - `ratings` — состояние Glicko-2 по категориям: `tactics`, `tactics:<приём>` (10 приёмов),
   `openings` (старт — рейтинг chess.com, RD = 350, volatility = 0.06);
 - `attempts` — история попыток: вид (`tactics`/`opening`/`theory`/`game_mistakes`), приём,
-  дебют, id и рейтинг задачи, результат (`clean`/`mistakes`/`revealed`), время в мс, оценка
-  и рейтинг до/после.
+  дебют, id и рейтинг задачи, результат (`clean`/`mistakes`/`revealed`), время в мс, оценка,
+  рейтинг до/после и глубина решения `solution_moves` (колонка добавляется автомиграцией
+  в уже существующую базу).
 
 **Glicko-2** (`backend/app/glicko.py`): один ответ = один рейтинговый период, соперник —
 задача с RD 80, `tau = 0.5`; волатильность ограничена 0.03…0.12, один ответ меняет рейтинг не
@@ -431,6 +432,23 @@ npm run dev
 рейтинга — случайная задача; исключаются последние показанные и уже встречавшиеся в попытках
 задачи (если без повторов ничего не осталось — только последние показанные). Для дебютных
 задач та же схема по категории `openings`.
+
+**Фишки по исследованию** (`reports/Как прогрессировать в шахматах.md`):
+
+- **Скрытие темы до ответа** (включено по умолчанию, `trainer.hideMotif`, переключатель
+  «Скрывать тему»): в смешанном режиме «Все приёмы» бейдж тактического приёма скрыт, пока
+  задача не решена, не открыта или не истекло время; после ответа показываются бейдж и блок
+  «Приём: … — описание». В тематическом блоке (выбран конкретный приём) тема видна заранее.
+- **Повторение ошибок** (`trainer.reviewQueue` в localStorage, `reviewQueue.ts`): ошибка или
+  открытый ответ по тактической задаче ставит её в очередь; успешные повторения дают
+  интервалы 1 → 3 → 7 → 14 → 30 дней (после пятого задача считается освоенной), ошибка
+  сбрасывает на 1 день. В панели «Задачи» блок «Повторение» показывает «На сегодня: N» и
+  кнопку «Повторить ошибки» (грузит просроченную задачу по `GET /api/puzzles/{id}` со скрытой
+  темой; «Выйти из повторения» возвращает обычную выдачу). Сброс статистики очищает очередь.
+- **Процессные метрики** (`trainingStats` профиля): свежие попытки (первое обращение к задаче)
+  отдельно от повторных («решено» = не открывал решение), медиана времени по глубине решения
+  (`solutionMoves`) и подсказка калибровки по цели 75–85% успешных свежих задач. Показываются
+  в блоке «Прогресс» панели «Задачи».
 
 ## API
 
@@ -453,14 +471,20 @@ npm run dev
   → то же, что `/api/puzzles/next`, плюс `openingId, openingTitle, situationId, situationTitle`;
   `adaptive=true` — адаптивный подбор по категории `openings`; `solution_moves` — фильтр по
   числу ходов решения (1…5, иначе 422).
+- `GET /api/puzzles/{id}` → задача по id в том же формате, что `/api/puzzles/next` (для
+  очереди повторения); неизвестный id — 404.
 - `GET /api/profile` → `{chessComRating, totalAttempts, categories: [{key, title, rated,
-  rating, rd, attempts, solved, avgTimeMs, lastDurationMs}]}` — категории `tactics`, `openings`,
-  10 приёмов `tactics:<id>`, `theory`, `game_mistakes`; `avgTimeMs` считается по решённым
-  попыткам (без открытых ответов).
+  rating, rd, attempts, solved, avgTimeMs, lastDurationMs}], trainingStats: {freshAttempts,
+  freshSolved, repeatAttempts, repeatSolved, depthMedians: [{moves, attempts, medianMs}]}}` —
+  категории `tactics`, `openings`, 10 приёмов `tactics:<id>`, `theory`, `game_mistakes`;
+  `avgTimeMs` считается по решённым попыткам (без открытых ответов); `trainingStats` — только
+  тактика: свежие попытки отдельно от повторных (по `puzzleId`) и медиана времени по глубине
+  среди отвеченных попыток с известным `solutionMoves`.
 - `PUT /api/profile` телом `{chessComRating}` → `Profile`; 422 — не целое или вне 100…3500.
 - `POST /api/profile/attempt` телом `{kind, result, durationMs, puzzleId?, puzzleRating?, motif?,
-  openingId?}` → `{profile, score}`; `kind` ∈ `tactics`/`opening`/`theory`/`game_mistakes`,
-  `result` ∈ `clean`/`mistakes`/`revealed`, `durationMs` 0…3 600 000; для `tactics`/`opening`
+  openingId?, solutionMoves?}` → `{profile, score}`; `kind` ∈ `tactics`/`opening`/`theory`/
+  `game_mistakes`, `result` ∈ `clean`/`mistakes`/`revealed`, `durationMs` 0…3 600 000,
+  `solutionMoves` (только для тактики) — строго целое 1…10; для `tactics`/`opening`
   обязателен `puzzleRating` 100…4000; неверные значения — 422.
 - `POST /api/profile/reset` → `Profile`: очищает попытки и рейтинги, сохраняя рейтинг chess.com.
 - `GET /api/theory` → `{sources: ["masters" | "lichess"], builtAt, openings: [{id, title,

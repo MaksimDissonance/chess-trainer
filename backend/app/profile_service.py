@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timezone
+from statistics import median
 
 from .config import MOTIF_IDS, MOTIFS
 from .glicko import (
@@ -12,12 +13,20 @@ from .glicko import (
     update_rating,
 )
 from .openings import OPENING_BY_ID
-from .schemas import AttemptIn, AttemptResultOut, ProfileCategoryOut, ProfileOut
+from .schemas import (
+    AttemptIn,
+    AttemptResultOut,
+    DepthMedianOut,
+    ProfileCategoryOut,
+    ProfileOut,
+    TrainingStatsOut,
+)
 
 DEFAULT_CHESS_COM_RATING = 1200
 MIN_CHESS_COM_RATING = 100
 MAX_CHESS_COM_RATING = 3500
 MAX_DURATION_MS = 3_600_000
+MAX_SOLUTION_MOVES = 10
 RATED_KINDS: frozenset[str] = frozenset({"tactics", "opening"})
 UNRATED_KINDS: frozenset[str] = frozenset({"theory", "game_mistakes"})
 VALID_KINDS = RATED_KINDS | UNRATED_KINDS
@@ -163,6 +172,58 @@ def _attempt_aggregates(con: sqlite3.Connection) -> dict[str, dict[str, float | 
     return result
 
 
+def training_stats(con: sqlite3.Connection) -> TrainingStatsOut:
+    """Процессные метрики тактики.
+
+    Свежая попытка — первое обращение к задаче (puzzle_id), повторная — все последующие.
+    «Решено» здесь значит «не открывал решение» (clean или mistakes) — как в остальном профиле.
+    Медиана времени считается по отвеченным попыткам с известной глубиной (solution_moves).
+    """
+    rows = con.execute(
+        """
+        SELECT puzzle_id, result, duration_ms, solution_moves
+        FROM attempts
+        WHERE kind = 'tactics'
+        ORDER BY id
+        """
+    ).fetchall()
+    fresh_attempts = fresh_solved = repeat_attempts = repeat_solved = 0
+    seen: set[str] = set()
+    durations_by_moves: dict[int, list[int]] = {}
+    for row in rows:
+        puzzle_id = row["puzzle_id"]
+        is_repeat = puzzle_id is not None and puzzle_id in seen
+        if puzzle_id is not None:
+            seen.add(puzzle_id)
+        answered = row["result"] != "revealed"
+        if is_repeat:
+            repeat_attempts += 1
+            if answered:
+                repeat_solved += 1
+        else:
+            fresh_attempts += 1
+            if answered:
+                fresh_solved += 1
+        moves = row["solution_moves"]
+        if answered and moves is not None:
+            durations_by_moves.setdefault(int(moves), []).append(int(row["duration_ms"]))
+    depth_medians = [
+        DepthMedianOut(
+            moves=moves,
+            attempts=len(values),
+            median_ms=round(median(values)),
+        )
+        for moves, values in sorted(durations_by_moves.items())
+    ]
+    return TrainingStatsOut(
+        fresh_attempts=fresh_attempts,
+        fresh_solved=fresh_solved,
+        repeat_attempts=repeat_attempts,
+        repeat_solved=repeat_solved,
+        depth_medians=depth_medians,
+    )
+
+
 def get_profile(con: sqlite3.Connection) -> ProfileOut:
     chess_rating = _ensure_ratings(con)
     states = {
@@ -205,6 +266,7 @@ def get_profile(con: sqlite3.Connection) -> ProfileOut:
         chess_com_rating=chess_rating,
         total_attempts=int(total_row["n"]) if total_row is not None else 0,
         categories=categories,
+        training_stats=training_stats(con),
     )
 
 
@@ -243,6 +305,11 @@ def _validate_attempt(data: AttemptIn) -> None:
         raise ValueError(f"Неизвестный приём: {data.motif}")
     if data.opening_id is not None and data.opening_id not in OPENING_BY_ID:
         raise ValueError(f"Неизвестный дебют: {data.opening_id}")
+    if data.solution_moves is not None:
+        if isinstance(data.solution_moves, bool) or not isinstance(data.solution_moves, int):
+            raise ValueError("Число ходов в решении должно быть целым числом")
+        if not (1 <= data.solution_moves <= MAX_SOLUTION_MOVES):
+            raise ValueError(f"Число ходов в решении должно быть от 1 до {MAX_SOLUTION_MOVES}")
     if data.kind in RATED_KINDS:
         if data.puzzle_rating is None:
             raise ValueError("Для рейтинговой задачи нужен рейтинг задачи (puzzle_rating)")
@@ -287,8 +354,9 @@ def record_attempt(con: sqlite3.Connection, data: AttemptIn) -> AttemptResultOut
         """
         INSERT INTO attempts(
             created_at, kind, category, motif, opening_id, puzzle_id, puzzle_rating,
-            result, duration_ms, score, rating_before, rating_after, rd_before, rd_after
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            result, duration_ms, score, rating_before, rating_after, rd_before, rd_after,
+            solution_moves
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             now,
@@ -305,6 +373,7 @@ def record_attempt(con: sqlite3.Connection, data: AttemptIn) -> AttemptResultOut
             primary_after.rating if primary_after else None,
             primary_before.rd if primary_before else None,
             primary_after.rd if primary_after else None,
+            data.solution_moves if data.kind == "tactics" else None,
         ),
     )
     con.commit()

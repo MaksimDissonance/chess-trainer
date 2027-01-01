@@ -45,6 +45,7 @@ from .puzzle_service import (
     build_puzzle,
     count_opening_puzzles,
     count_opening_puzzles_in_range,
+    fetch_puzzle_by_id,
     pick_opening_puzzle,
     pick_opening_puzzle_by_rating,
     pick_puzzle,
@@ -301,6 +302,28 @@ def create_app(
                 raise HTTPException(status_code=404, detail="Нет задач для выбранных параметров")
             try:
                 return build_puzzle(row, motif, difficulty_out)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"
+                ) from exc
+
+    @application.get("/api/puzzles/{puzzle_id}", response_model=PuzzleOut)
+    def puzzle_by_id(puzzle_id: str) -> PuzzleOut:
+        con = open_db()
+        with closing(con):
+            row = fetch_puzzle_by_id(con, puzzle_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="Задача не найдена")
+            difficulty_out = next(
+                (
+                    d.id
+                    for d in DIFFICULTIES
+                    if d.min_rating <= row["rating"] <= d.max_rating
+                ),
+                "custom",
+            )
+            try:
+                return build_puzzle(row, ANY_MOTIF, difficulty_out)
             except ValueError as exc:
                 raise HTTPException(
                     status_code=500, detail=f"Повреждённая задача {row['id']}: {exc}"

@@ -128,7 +128,11 @@ export function usePuzzleRunner(
         puzzleId: puzzle.id,
         puzzleRating: puzzle.rating,
         ...(kind === 'tactics'
-          ? { motif: puzzle.motif ?? undefined }
+          ? {
+              motif: puzzle.motif ?? undefined,
+              // Ходы игрока в решении (как в фильтре solution_moves на бэкенде).
+              solutionMoves: Math.ceil(puzzle.moves.length / 2),
+            }
           : { openingId: puzzle.openingId }),
       });
     },

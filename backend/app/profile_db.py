@@ -33,12 +33,18 @@ CREATE TABLE IF NOT EXISTS attempts (
     rating_before REAL,
     rating_after REAL,
     rd_before REAL,
-    rd_after REAL
+    rd_after REAL,
+    solution_moves INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_attempts_kind ON attempts(kind, motif);
 CREATE INDEX IF NOT EXISTS idx_attempts_puzzle ON attempts(kind, puzzle_id);
 """
+
+# Колонки, появившиеся после первых версий: добавляются в уже существующую базу.
+_ATTEMPTS_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("solution_moves", "INTEGER"),
+)
 
 
 def default_profile_db_path() -> Path:
@@ -55,5 +61,17 @@ def connect_profile(db_path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(path, timeout=15.0)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    _migrate_attempts(con)
     con.commit()
     return con
+
+
+def _migrate_attempts(con: sqlite3.Connection) -> None:
+    existing = {row["name"] for row in con.execute("PRAGMA table_info(attempts)").fetchall()}
+    changed = False
+    for column, column_type in _ATTEMPTS_MIGRATIONS:
+        if column not in existing:
+            con.execute(f"ALTER TABLE attempts ADD COLUMN {column} {column_type}")
+            changed = True
+    if changed:
+        con.commit()

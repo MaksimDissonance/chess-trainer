@@ -157,6 +157,12 @@ export async function fetchMeta(): Promise<Meta> {
   return (await response.json()) as Meta;
 }
 
+export async function fetchPuzzleById(id: string): Promise<Puzzle> {
+  const response = await fetch(`/api/puzzles/${encodeURIComponent(id)}`);
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as Puzzle;
+}
+
 export async function fetchNextPuzzle(params: {
   motif: string;
   difficulty?: string;
@@ -544,10 +550,25 @@ export interface ProfileCategory {
   lastDurationMs: number | null;
 }
 
+export interface DepthMedian {
+  moves: number;
+  attempts: number;
+  medianMs: number;
+}
+
+export interface TrainingStats {
+  freshAttempts: number;
+  freshSolved: number;
+  repeatAttempts: number;
+  repeatSolved: number;
+  depthMedians: DepthMedian[];
+}
+
 export interface Profile {
   chessComRating: number;
   totalAttempts: number;
   categories: ProfileCategory[];
+  trainingStats?: TrainingStats;
 }
 
 export interface AttemptInput {
@@ -558,6 +579,8 @@ export interface AttemptInput {
   puzzleRating?: number;
   motif?: string;
   openingId?: string;
+  /** Число ходов игрока в решении (для медианы времени по глубине). */
+  solutionMoves?: number;
 }
 
 export interface AttemptResponse {

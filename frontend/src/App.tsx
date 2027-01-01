@@ -5,9 +5,12 @@ import {
   fetchNextOpeningPuzzle,
   fetchNextPuzzle,
   fetchOpenings,
+  fetchPuzzleById,
   profileCategory,
+  type AttemptInput,
   type Meta,
   type OpeningsMeta,
+  type Puzzle,
 } from './api';
 import { Board } from './components/Board';
 import { GamesPanel } from './components/GamesPanel';
@@ -27,11 +30,13 @@ import { historyPosition } from './puzzle/session';
 import { theoryPreviewStep, type TheoryPreview } from './puzzle/openingsTheory';
 import { parseSolutionMoves, parseTimeLimitSec } from './puzzle/solveOptions';
 import { useGamesTrainer } from './puzzle/useGamesTrainer';
+import { useReviewQueue } from './puzzle/useReviewQueue';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STORAGE_MODE = 'trainer.mode';
 const STORAGE_ADAPTIVE = 'trainer.adaptive';
+const STORAGE_HIDE_MOTIF = 'trainer.hideMotif';
 const STORAGE_SOLUTION_MOVES = 'trainer.solutionMoves';
 const STORAGE_TIME_LIMIT = 'trainer.timeLimitSec';
 const STORAGE_MOTIF = 'trainer.motif';
@@ -84,6 +89,21 @@ export default function App() {
   // --- Профиль: рейтинг тренажёра, время решения, история попыток ---
   const profile = useProfile();
   const { recordAttempt: recordProfileAttempt, resetProfile: resetProfileState } = profile;
+  const review = useReviewQueue();
+  const {
+    recordAttempt: recordReviewAttempt,
+    dueEntries: getDueReviewEntries,
+    clear: clearReviewQueue,
+    dueCount: reviewDueCount,
+    totalCount: reviewTotalCount,
+  } = review;
+  const recordAttempt = useCallback(
+    (input: AttemptInput) => {
+      recordProfileAttempt(input);
+      recordReviewAttempt(input);
+    },
+    [recordProfileAttempt, recordReviewAttempt],
+  );
 
   // --- Раздел «Задачи» (тактика) ---
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -91,6 +111,10 @@ export default function App() {
   const [adaptive, setAdaptive] = useState<boolean>(
     () => readSetting(STORAGE_ADAPTIVE, '1') !== '0',
   );
+  const [hideMotif, setHideMotif] = useState<boolean>(
+    () => readSetting(STORAGE_HIDE_MOTIF, '1') !== '0',
+  );
+  const [reviewMode, setReviewMode] = useState(false);
   const [solutionMoves, setSolutionMoves] = useState<number | null>(() =>
     parseSolutionMoves(readSetting(STORAGE_SOLUTION_MOVES, '')),
   );
@@ -102,12 +126,7 @@ export default function App() {
   );
   const [motif, setMotif] = useState<string>(() => readSetting(STORAGE_MOTIF, 'any'));
   const bootedTacticsRef = useRef(false);
-  const tactics = usePuzzleRunner(
-    STATS_KEY_TACTICS,
-    recordProfileAttempt,
-    'tactics',
-    timeLimitSec,
-  );
+  const tactics = usePuzzleRunner(STATS_KEY_TACTICS, recordAttempt, 'tactics', timeLimitSec);
   const {
     loadWith: loadTacticsWith,
     reload: reloadTactics,
@@ -127,7 +146,7 @@ export default function App() {
   );
   const openingRunner = usePuzzleRunner(
     STATS_KEY_OPENINGS,
-    recordProfileAttempt,
+    recordAttempt,
     'opening',
     timeLimitSec,
   );
@@ -145,7 +164,7 @@ export default function App() {
   );
   // Просмотр хода из теории дебюта на доске (вкладка «Задачи» раздела «Дебюты»).
   const [theoryPreview, setTheoryPreview] = useState<TheoryPreview | null>(null);
-  const theory = useTheoryTrainer(recordProfileAttempt);
+  const theory = useTheoryTrainer(recordAttempt);
   const {
     ensureLoaded: ensureTheoryLoaded,
     resetStats: resetTheoryStats,
@@ -153,7 +172,7 @@ export default function App() {
     handleMove: handleTheoryMove,
   } = theory;
   // --- Подраздел «Анализ партий» ---
-  const games = useGamesTrainer(recordProfileAttempt);
+  const games = useGamesTrainer(recordAttempt);
   const {
     ensureLoaded: ensureGamesLoaded,
     resetPreferences: resetGamePreferences,
@@ -395,9 +414,44 @@ export default function App() {
     writeSetting(STORAGE_TIME_LIMIT, next === null ? '' : String(next));
   }, []);
 
+  const handleHideMotif = useCallback((next: boolean) => {
+    setHideMotif(next);
+    writeSetting(STORAGE_HIDE_MOTIF, next ? '1' : '0');
+  }, []);
+
+  const fetchReviewPuzzle = useCallback(
+    async (exclude: string[]): Promise<Puzzle> => {
+      const dueAll = getDueReviewEntries();
+      const due = dueAll.filter((item) => !exclude.includes(item.id));
+      const next = due[0] ?? dueAll[0];
+      if (!next) throw new Error('На сегодня ошибок для повторения нет');
+      return fetchPuzzleById(next.id);
+    },
+    [getDueReviewEntries],
+  );
+
+  const handleStartReview = useCallback(() => {
+    setTheoryPreview(null);
+    setReviewMode(true);
+    void loadTacticsWith((exclude) => fetchReviewPuzzle(exclude));
+  }, [loadTacticsWith, fetchReviewPuzzle]);
+
+  const handleExitReview = useCallback(() => {
+    setReviewMode(false);
+    loadTactics(range, motif);
+  }, [loadTactics, range, motif]);
+
   const handleTacticsNew = useCallback(() => {
+    if (reviewMode) {
+      if (reviewDueCount === 0) {
+        handleExitReview();
+        return;
+      }
+      void reloadTactics();
+      return;
+    }
     void reloadTactics();
-  }, [reloadTactics]);
+  }, [reloadTactics, reviewMode, reviewDueCount, handleExitReview]);
 
   const handleTacticsRetry = useCallback(() => {
     if (!meta) {
@@ -535,8 +589,16 @@ export default function App() {
     resetTacticsStats();
     resetOpeningStats();
     resetTheoryStats();
+    clearReviewQueue();
+    setReviewMode(false);
     void resetProfileState();
-  }, [resetTacticsStats, resetOpeningStats, resetTheoryStats, resetProfileState]);
+  }, [
+    resetTacticsStats,
+    resetOpeningStats,
+    resetTheoryStats,
+    clearReviewQueue,
+    resetProfileState,
+  ]);
 
   const handleResetPreferences = useCallback(() => {
     const defaults: RatingRange = { ...DEFAULT_RATING_RANGE };
@@ -546,6 +608,9 @@ export default function App() {
     writeSetting(STORAGE_MOTIF, 'any');
     setAdaptive(true);
     writeSetting(STORAGE_ADAPTIVE, '1');
+    setHideMotif(true);
+    writeSetting(STORAGE_HIDE_MOTIF, '1');
+    setReviewMode(false);
     setSolutionMoves(null);
     writeSetting(STORAGE_SOLUTION_MOVES, '');
     setTimeLimitSec(null);
@@ -866,9 +931,17 @@ export default function App() {
                       trainerRating={tacticsTrainerRating}
                       solutionMoves={solutionMoves}
                       timeLimitSec={timeLimitSec}
+                      hideMotif={hideMotif}
+                      reviewMode={reviewMode}
+                      reviewDueCount={reviewDueCount}
+                      reviewTotalCount={reviewTotalCount}
+                      trainingStats={profile.profile?.trainingStats ?? null}
                       onAdaptive={handleAdaptive}
+                      onHideMotif={handleHideMotif}
                       onSolutionMoves={handleSolutionMoves}
                       onTimeLimit={handleTimeLimit}
+                      onStartReview={handleStartReview}
+                      onExitReview={handleExitReview}
                       onRange={handleRange}
                       onMotif={handleMotif}
                       onNew={handleTacticsNew}

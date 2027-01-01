@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 from pydantic.alias_generators import to_camel
 
 
@@ -374,10 +374,27 @@ class ProfileCategoryOut(ApiModel):
     last_duration_ms: int | None = None
 
 
+class DepthMedianOut(ApiModel):
+    moves: int
+    attempts: int
+    median_ms: int
+
+
+class TrainingStatsOut(ApiModel):
+    """Процессные метрики тактики: свежие задачи отдельно от повторов, медиана времени по глубине."""
+
+    fresh_attempts: int
+    fresh_solved: int
+    repeat_attempts: int
+    repeat_solved: int
+    depth_medians: list[DepthMedianOut]
+
+
 class ProfileOut(ApiModel):
     chess_com_rating: int
     total_attempts: int
     categories: list[ProfileCategoryOut]
+    training_stats: TrainingStatsOut
 
 
 class ProfileSettingsIn(ApiModel):
@@ -392,6 +409,8 @@ class AttemptIn(ApiModel):
     puzzle_rating: int | None = None
     motif: str | None = None
     opening_id: str | None = None
+    # Глубина решения задачи в ходах игрока (для медианы времени по глубине).
+    solution_moves: StrictInt | None = None
 
 
 class AttemptResultOut(ApiModel):

@@ -225,6 +225,14 @@ try {
   assert((await page.locator('.panel .motif-desc').count()) === 0, 'для «Все приёмы» не должно быть подписи «задачи всех приёмов вперемешку»');
   assert((await page.locator('.btn--restart').count()) === 0, 'кнопка перезапуска не должна показываться до ошибки');
   assert((await page.locator('.panel .review-nav').count()) === 0, 'без сделанных ходов стрелок навигации быть не должно');
+  assert(
+    await page.getByLabel('Скрывать тему', { exact: true }).isChecked(),
+    'скрытие тактической темы до ответа должно быть включено по умолчанию',
+  );
+  assert(
+    (await page.locator('.badge--accent').count()) === 0,
+    'в смешанном режиме тема задачи не должна показываться до ответа',
+  );
   // Адаптивная выдача включена по умолчанию: переключатель, рейтинг тренажёра, таймер.
   assert(
     await page.getByLabel('Адаптивная выдача').isChecked(),
@@ -424,6 +432,42 @@ try {
     `решено/ошибок/серия должны быть 1/1/0 (решение после ошибки не продлевает серию), получили ${stats.join('/')}`,
   );
   log(`решение: ${solutionLine} | статистика ${stats.join('/')}`);
+
+  // Скрытая тема раскрывается после ответа: бейдж приёма и пояснение с описанием мотива.
+  await page.locator('[data-testid="motif-reveal"]').waitFor({ state: 'visible', timeout: 3000 });
+  const motifReveal = await page.locator('[data-testid="motif-reveal"]').innerText();
+  assert(
+    motifReveal.includes(puzzle.motifTitle),
+    `после ответа не показан тактический приём «${puzzle.motifTitle}»: ${motifReveal}`,
+  );
+  assert(
+    (await page.locator('.badge--accent').innerText()).trim() === puzzle.motifTitle,
+    'после ответа в смешанном режиме должен появиться бейдж приёма',
+  );
+  const reviewAfterFail = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('trainer.reviewQueue') ?? '[]'),
+  );
+  const failedReviewEntry = reviewAfterFail.find((item) => item.id === puzzle.id);
+  assert(
+    failedReviewEntry && failedReviewEntry.stage === 0 && failedReviewEntry.dueAt > Date.now(),
+    'задача с ошибкой не попала в очередь повторения',
+  );
+  log(`скрытая тема раскрыта после ответа: «${motifReveal}»; ошибка добавлена в повторение (${failedReviewEntry.id})`);
+
+  // Процессные метрики: свежие задачи отдельно от повторов, медиана времени по глубине, калибровка 75–85%.
+  await page.locator('[data-testid="training-stats"]').waitFor({ state: 'visible', timeout: 5000 });
+  const freshAccuracy = await page.locator('[data-testid="fresh-accuracy"]').innerText();
+  assert(/Свежие: \d+\/\d+ · \d+%/.test(freshAccuracy), `нет точности по свежим задачам: «${freshAccuracy}»`);
+  const calibrationHint = await page.locator('[data-testid="calibration-hint"]').innerText();
+  assert(calibrationHint.includes('75–85'), `нет подсказки калибровки 75–85%: «${calibrationHint}»`);
+  const depthMedians = (await page.locator('[data-testid="depth-medians"]').innerText())
+    .replace(/\s+/g, ' ')
+    .trim();
+  assert(
+    /Медиана времени: \d+ ход/.test(depthMedians),
+    `нет медианы времени по глубине: «${depthMedians}»`,
+  );
+  log(`прогресс: ${freshAccuracy} | ${depthMedians} | ${calibrationHint}`);
 
   // Продолжение варианта в задачах: кнопка после решения, лучший ход/итог и возврат к решению.
   await checkContinuation('.panel', 'Вернуться к задаче');
@@ -644,6 +688,7 @@ try {
   log(`свой рейтинг: ${customPuzzle.id} (${customPuzzle.rating}, диапазон 1500–1700), кастомные списки «от»/«до»`);
 
   // Фильтр «Ходов в решении»: выбираем задачи ровно в 2 хода, затем возвращаем «Любое».
+  await page.locator('.solve-options > summary').click();
   const movesGroup = page.getByRole('group', { name: 'Ходов в решении', exact: true });
   assert(
     (await movesGroup.getByRole('button').count()) === 6,
@@ -666,6 +711,7 @@ try {
   );
   await movesGroup.getByRole('button', { name: 'Любое', exact: true }).click();
   await movesAnyResponse;
+  await page.locator('.solve-options > summary').click();
   log(`фильтр ходов: задача ${movesPuzzle.id} решается в 2 хода; «Любое» сбрасывает фильтр`);
 
   if (SCREENSHOT_PATH) {
@@ -813,12 +859,14 @@ try {
     sideToMove: 'white',
     gameUrl: null,
   };
+  await page.locator('.solve-options > summary').click();
   const limitGroup = page.getByRole('group', { name: 'Лимит времени на задачу', exact: true });
   assert(
     (await limitGroup.getByRole('button').count()) === 6,
     'в фильтре «Лимит времени» должно быть 6 вариантов',
   );
   await limitGroup.getByRole('button', { name: '15 с', exact: true }).click();
+  await page.locator('.solve-options > summary').click();
   const timerPuzzleResponse = page.waitForResponse(isNextPuzzleResponse);
   await page.getByRole('button', { name: 'Новая задача', exact: true }).click();
   await timerPuzzleResponse;
@@ -857,7 +905,9 @@ try {
   await page.getByRole('button', { name: 'Показать решение', exact: true }).click();
   await page.locator('.status-card--revealed').waitFor({ timeout: 10000 });
   assert((await page.locator('.solution-line').innerText()).trim().length > 0, 'после таймаута решение не показано');
+  await page.locator('.solve-options > summary').click();
   await limitGroup.getByRole('button', { name: 'Без лимита', exact: true }).click();
+  await page.locator('.solve-options > summary').click();
   await page.waitForFunction(
     () => {
       const timer = document.querySelector('[data-testid="solve-timer"]');
@@ -2310,6 +2360,57 @@ try {
     `в таблице неверные попытки тактики: «${tacticsRow}»`,
   );
   log(`таблица профиля: ${tacticsRow}`);
+
+  // Повторение ошибок: просроченная задача из очереди загружается по id и открывается в режиме повторения.
+  await page.evaluate(
+    (puzzleId) => {
+      localStorage.setItem('trainer.mode', 'tactics');
+      localStorage.setItem(
+        'trainer.reviewQueue',
+        JSON.stringify([
+          {
+            id: puzzleId,
+            motif: 'fork',
+            addedAt: Date.now() - 3 * 86400000,
+            dueAt: Date.now() - 86400000,
+            stage: 0,
+            lapses: 1,
+            lastResult: 'mistake',
+            playedAt: Date.now() - 3 * 86400000,
+          },
+        ]),
+      );
+    },
+    puzzle.id,
+  );
+  const reloadPuzzleResponse = page.waitForResponse(isNextPuzzleResponse);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await reloadPuzzleResponse;
+  await page.locator('.status-card--player').waitFor({ timeout: 10000 });
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="review-due"]')?.textContent?.includes('На сегодня: 1'),
+    null,
+    { timeout: 5000 },
+  );
+  const reviewPuzzleResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/puzzles/${puzzle.id}`) && response.status() === 200,
+  );
+  await page.getByRole('button', { name: 'Повторить ошибки', exact: true }).click();
+  const reviewPuzzlePayload = await (await reviewPuzzleResponse).json();
+  assert(reviewPuzzlePayload.id === puzzle.id, 'режим повторения загрузил не ту задачу');
+  await page.locator('.review-banner').waitFor({ state: 'visible', timeout: 5000 });
+  await page.locator('.status-card--player').waitFor({ timeout: 5000 });
+  assert(
+    (await page.locator('.badge--accent').count()) === 0,
+    'в повторении ошибок тема задачи тоже должна быть скрыта до ответа',
+  );
+  const normalAfterReviewResponse = page.waitForResponse(isNextPuzzleResponse);
+  await page.getByRole('button', { name: 'Выйти из повторения', exact: true }).click();
+  await page.locator('.review-banner').waitFor({ state: 'detached', timeout: 3000 });
+  await normalAfterReviewResponse;
+  await page.locator('.status-card--player').waitFor({ timeout: 5000 });
+  log('повторение ошибок: просроченная задача загружена по id, тема скрыта, выход возвращает к обычным задачам');
 
   assert(pageErrors.length === 0, `ошибки в консоли страницы: ${pageErrors.join(' | ')} (HTTP: ${httpErrors.join(' | ')})`);
   log('E2E SMOKE: OK');
