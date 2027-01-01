@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import type { PlayerColor, Puzzle } from '../api';
 
-export type Phase = 'player' | 'opponent' | 'wrong' | 'solved' | 'revealed';
+export type Phase = 'player' | 'opponent' | 'wrong' | 'solved' | 'revealed' | 'timeout';
 export type PromoPiece = 'q' | 'r' | 'b' | 'n';
 
 export interface UiMove {

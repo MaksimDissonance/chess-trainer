@@ -80,6 +80,7 @@ export function usePuzzleRunner(
   storageKey: string,
   reportAttempt: (input: AttemptInput) => void,
   kind: 'tactics' | 'opening' = 'tactics',
+  timeLimitSec: number | null = null,
 ): PuzzleRunner {
   const [session, setSession] = useState<SessionState | null>(null);
   const [loading, setLoading] = useState(false);
@@ -259,7 +260,13 @@ export function usePuzzleRunner(
     if (continuation.active) return;
     const current = sessionRef.current;
     if (!current || loadingRef.current || loading || revealing) return;
-    if (current.phase !== 'player' && current.phase !== 'wrong') return;
+    if (
+      current.phase !== 'player' &&
+      current.phase !== 'wrong' &&
+      current.phase !== 'timeout'
+    ) {
+      return;
+    }
 
     clearTimer();
     if (!attemptRecordedRef.current) {
@@ -356,6 +363,40 @@ export function usePuzzleRunner(
     sessionRef.current = next;
     setSession(next);
   }, [clearTimer, continuation]);
+
+  // Лимит времени на задачу: по истечении задача завершается как нерешённая
+  // (фиксируем время/попытку как revealed, блокируем ходы, показываем «Время вышло»).
+  useEffect(() => {
+    if (timeLimitSec === null || loading || revealing) return;
+    if (elapsedMs < timeLimitSec * 1000) return;
+    const current = session;
+    if (!current) return;
+    if (current.phase !== 'player' && current.phase !== 'opponent' && current.phase !== 'wrong') {
+      return;
+    }
+    clearTimer();
+    runIdRef.current += 1;
+    if (!attemptRecordedRef.current) {
+      attemptRecordedRef.current = true;
+      const durationMs = stopTimer();
+      sendAttempt(current.puzzle, 'revealed', durationMs);
+    } else {
+      stopTimer();
+    }
+    setStats((prev) => (prev.streak === 0 ? prev : { ...prev, streak: 0 }));
+    const timedOut: SessionState = { ...current, phase: 'timeout', wrongSquares: null };
+    sessionRef.current = timedOut;
+    setSession(timedOut);
+  }, [
+    elapsedMs,
+    timeLimitSec,
+    loading,
+    revealing,
+    session,
+    clearTimer,
+    sendAttempt,
+    stopTimer,
+  ]);
 
   const resetStats = useCallback(() => {
     // Таймеры перехода (ответ соперника/откат ошибки) не трогаем — сбрасываем только счётчики.

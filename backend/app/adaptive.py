@@ -48,6 +48,7 @@ def choose_adaptive_tactics(
     motif: str,
     exclude: set[str],
     rng: random.Random | None = None,
+    solution_moves: int | None = None,
 ) -> tuple[sqlite3.Row | None, str, int]:
     """Возвращает (строка задачи, выбранный приём, цель рейтинга)."""
     rng = rng or random.Random()
@@ -70,12 +71,22 @@ def choose_adaptive_tactics(
         avg_ms = recent_avg_duration_ms(profile_con, "tactics", chosen)
         target = _target(states[tactic_category(chosen)].rating, avg_ms)
         last_target = target
-        row = pick_puzzle_near_rating(db_con, chosen, target, exclude | attempted, rng)
-        if row is None:
-            row = pick_puzzle_near_rating(db_con, chosen, target, exclude, rng)
+        row = pick_puzzle_near_rating(
+            db_con, chosen, target, exclude | attempted, rng, solution_moves=solution_moves
+        )
         if row is None:
             row = pick_puzzle_near_rating(
-                db_con, chosen, target, exclude, rng, allow_excluded=True
+                db_con, chosen, target, exclude, rng, solution_moves=solution_moves
+            )
+        if row is None:
+            row = pick_puzzle_near_rating(
+                db_con,
+                chosen,
+                target,
+                exclude,
+                rng,
+                allow_excluded=True,
+                solution_moves=solution_moves,
             )
         if row is not None:
             return row, chosen, target
@@ -89,6 +100,7 @@ def choose_adaptive_opening(
     situation_id: str,
     exclude: set[str],
     rng: random.Random | None = None,
+    solution_moves: int | None = None,
 ) -> tuple[sqlite3.Row | None, int]:
     rng = rng or random.Random()
     states = load_rating_states(profile_con)
@@ -96,14 +108,33 @@ def choose_adaptive_opening(
     avg_ms = recent_avg_duration_ms(profile_con, "opening")
     target = _target(states["openings"].rating, avg_ms)
     row = pick_opening_puzzle_near_rating(
-        db_con, opening_id, situation_id, target, exclude | attempted, rng
+        db_con,
+        opening_id,
+        situation_id,
+        target,
+        exclude | attempted,
+        rng,
+        solution_moves=solution_moves,
     )
     if row is None:
         row = pick_opening_puzzle_near_rating(
-            db_con, opening_id, situation_id, target, exclude, rng
+            db_con,
+            opening_id,
+            situation_id,
+            target,
+            exclude,
+            rng,
+            solution_moves=solution_moves,
         )
     if row is None:
         row = pick_opening_puzzle_near_rating(
-            db_con, opening_id, situation_id, target, exclude, rng, allow_excluded=True
+            db_con,
+            opening_id,
+            situation_id,
+            target,
+            exclude,
+            rng,
+            allow_excluded=True,
+            solution_moves=solution_moves,
         )
     return row, target

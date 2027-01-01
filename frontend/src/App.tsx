@@ -25,12 +25,15 @@ import { usePuzzleRunner, type LoadOptions } from './puzzle/usePuzzleRunner';
 import { useProfile } from './puzzle/useProfile';
 import { historyPosition } from './puzzle/session';
 import { theoryPreviewStep, type TheoryPreview } from './puzzle/openingsTheory';
+import { parseSolutionMoves, parseTimeLimitSec } from './puzzle/solveOptions';
 import { useGamesTrainer } from './puzzle/useGamesTrainer';
 import { useTheoryTrainer } from './puzzle/useTheoryTrainer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STORAGE_MODE = 'trainer.mode';
 const STORAGE_ADAPTIVE = 'trainer.adaptive';
+const STORAGE_SOLUTION_MOVES = 'trainer.solutionMoves';
+const STORAGE_TIME_LIMIT = 'trainer.timeLimitSec';
 const STORAGE_MOTIF = 'trainer.motif';
 const STORAGE_RANGE_MIN = 'trainer.ratingMin';
 const STORAGE_RANGE_MAX = 'trainer.ratingMax';
@@ -88,12 +91,23 @@ export default function App() {
   const [adaptive, setAdaptive] = useState<boolean>(
     () => readSetting(STORAGE_ADAPTIVE, '1') !== '0',
   );
+  const [solutionMoves, setSolutionMoves] = useState<number | null>(() =>
+    parseSolutionMoves(readSetting(STORAGE_SOLUTION_MOVES, '')),
+  );
+  const [timeLimitSec, setTimeLimitSec] = useState<number | null>(() =>
+    parseTimeLimitSec(readSetting(STORAGE_TIME_LIMIT, '')),
+  );
   const [range, setRange] = useState<RatingRange>(() =>
     readRatingRange(STORAGE_RANGE_MIN, STORAGE_RANGE_MAX),
   );
   const [motif, setMotif] = useState<string>(() => readSetting(STORAGE_MOTIF, 'any'));
   const bootedTacticsRef = useRef(false);
-  const tactics = usePuzzleRunner(STATS_KEY_TACTICS, recordProfileAttempt, 'tactics');
+  const tactics = usePuzzleRunner(
+    STATS_KEY_TACTICS,
+    recordProfileAttempt,
+    'tactics',
+    timeLimitSec,
+  );
   const {
     loadWith: loadTacticsWith,
     reload: reloadTactics,
@@ -111,7 +125,12 @@ export default function App() {
   const [openingRange, setOpeningRange] = useState<RatingRange>(() =>
     readRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX),
   );
-  const openingRunner = usePuzzleRunner(STATS_KEY_OPENINGS, recordProfileAttempt, 'opening');
+  const openingRunner = usePuzzleRunner(
+    STATS_KEY_OPENINGS,
+    recordProfileAttempt,
+    'opening',
+    timeLimitSec,
+  );
   const {
     loadWith: loadOpeningWith,
     reload: reloadOpening,
@@ -147,23 +166,30 @@ export default function App() {
       nextMotif: string,
       options?: LoadOptions,
       nextAdaptive: boolean = adaptive,
+      nextSolutionMoves: number | null = solutionMoves,
     ) => {
       void loadTacticsWith(
         (exclude) =>
           fetchNextPuzzle(
             nextAdaptive
-              ? { motif: nextMotif, exclude, adaptive: true }
+              ? {
+                  motif: nextMotif,
+                  exclude,
+                  adaptive: true,
+                  solutionMoves: nextSolutionMoves,
+                }
               : {
                   motif: nextMotif,
                   minRating: nextRange.min,
                   maxRating: nextRange.max,
                   exclude,
+                  solutionMoves: nextSolutionMoves,
                 },
           ),
         options,
       );
     },
-    [loadTacticsWith, adaptive],
+    [loadTacticsWith, adaptive, solutionMoves],
   );
 
   const bootTactics = useCallback(async () => {
@@ -200,6 +226,7 @@ export default function App() {
       wantSituation: string,
       options?: LoadOptions,
       nextAdaptive: boolean = adaptive,
+      nextSolutionMoves: number | null = solutionMoves,
     ) => {
       openingsRequestedRef.current = true;
       const runId = ++openingsRunRef.current;
@@ -230,6 +257,7 @@ export default function App() {
                     situation: situation.id,
                     exclude,
                     adaptive: true,
+                    solutionMoves: nextSolutionMoves,
                   }
                 : {
                     opening: opening.id,
@@ -237,6 +265,7 @@ export default function App() {
                     minRating: validRange.min,
                     maxRating: validRange.max,
                     exclude,
+                    solutionMoves: nextSolutionMoves,
                   },
             ),
           options,
@@ -246,7 +275,7 @@ export default function App() {
         setOpeningsError(describeError(error, 'Не удалось загрузить дебюты'));
       }
     },
-    [loadOpeningWith, adaptive],
+    [loadOpeningWith, adaptive, solutionMoves],
   );
 
   useEffect(() => {
@@ -307,9 +336,16 @@ export default function App() {
     (next: boolean) => {
       setAdaptive(next);
       writeSetting(STORAGE_ADAPTIVE, next ? '1' : '0');
-      loadTactics(range, motif, undefined, next);
+      loadTactics(range, motif, undefined, next, solutionMoves);
       if (openings) {
-        void fetchOpeningsData(openingRange, openingId, situationId, undefined, next);
+        void fetchOpeningsData(
+          openingRange,
+          openingId,
+          situationId,
+          undefined,
+          next,
+          solutionMoves,
+        );
       }
     },
     [
@@ -321,8 +357,43 @@ export default function App() {
       openingRange,
       openingId,
       situationId,
+      solutionMoves,
     ],
   );
+
+  const handleSolutionMoves = useCallback(
+    (next: number | null) => {
+      setSolutionMoves(next);
+      writeSetting(STORAGE_SOLUTION_MOVES, next === null ? '' : String(next));
+      loadTactics(range, motif, undefined, adaptive, next);
+      if (openings) {
+        void fetchOpeningsData(
+          openingRange,
+          openingId,
+          situationId,
+          undefined,
+          adaptive,
+          next,
+        );
+      }
+    },
+    [
+      range,
+      motif,
+      loadTactics,
+      openings,
+      fetchOpeningsData,
+      openingRange,
+      openingId,
+      situationId,
+      adaptive,
+    ],
+  );
+
+  const handleTimeLimit = useCallback((next: number | null) => {
+    setTimeLimitSec(next);
+    writeSetting(STORAGE_TIME_LIMIT, next === null ? '' : String(next));
+  }, []);
 
   const handleTacticsNew = useCallback(() => {
     void reloadTactics();
@@ -351,18 +422,25 @@ export default function App() {
       void loadOpeningWith((exclude) =>
         fetchNextOpeningPuzzle(
           adaptive
-            ? { opening: opening.id, situation: situation.id, exclude, adaptive: true }
+            ? {
+                opening: opening.id,
+                situation: situation.id,
+                exclude,
+                adaptive: true,
+                solutionMoves,
+              }
             : {
                 opening: opening.id,
                 situation: situation.id,
                 minRating: openingRange.min,
                 maxRating: openingRange.max,
                 exclude,
+                solutionMoves,
               },
         ),
       );
     },
-    [openings, openingId, openingRange, loadOpeningWith, adaptive],
+    [openings, openingId, openingRange, loadOpeningWith, adaptive, solutionMoves],
   );
 
   const handleSituation = useCallback(
@@ -379,6 +457,7 @@ export default function App() {
                 situation: nextSituationId,
                 exclude,
                 adaptive: true,
+                solutionMoves,
               }
             : {
                 opening: openingId,
@@ -386,11 +465,12 @@ export default function App() {
                 minRating: openingRange.min,
                 maxRating: openingRange.max,
                 exclude,
+                solutionMoves,
               },
         ),
       );
     },
-    [openingId, situationId, openingRange, loadOpeningWith, adaptive],
+    [openingId, situationId, openingRange, loadOpeningWith, adaptive, solutionMoves],
   );
 
   const handleOpeningRange = useCallback(
@@ -466,6 +546,10 @@ export default function App() {
     writeSetting(STORAGE_MOTIF, 'any');
     setAdaptive(true);
     writeSetting(STORAGE_ADAPTIVE, '1');
+    setSolutionMoves(null);
+    writeSetting(STORAGE_SOLUTION_MOVES, '');
+    setTimeLimitSec(null);
+    writeSetting(STORAGE_TIME_LIMIT, '');
     setOpeningId('french');
     writeSetting(STORAGE_OPENING, 'french');
     setSituationId('all');
@@ -473,8 +557,8 @@ export default function App() {
     setOpeningRange(defaults);
     writeRatingRange(STORAGE_OPENING_RANGE_MIN, STORAGE_OPENING_RANGE_MAX, defaults);
     // Сброс настроек не должен молча обнулять серию — перезагружаем ленты, сохраняя счётчики.
-    loadTactics(defaults, 'any', { preserveStreak: true }, true);
-    void fetchOpeningsData(defaults, 'french', 'all', { preserveStreak: true }, true);
+    loadTactics(defaults, 'any', { preserveStreak: true }, true, null);
+    void fetchOpeningsData(defaults, 'french', 'all', { preserveStreak: true }, true, null);
     resetTheoryPreferences();
     resetGamePreferences();
   }, [loadTactics, fetchOpeningsData, resetTheoryPreferences, resetGamePreferences]);
@@ -780,7 +864,11 @@ export default function App() {
                       elapsedMs={tactics.elapsedMs}
                       adaptive={adaptive}
                       trainerRating={tacticsTrainerRating}
+                      solutionMoves={solutionMoves}
+                      timeLimitSec={timeLimitSec}
                       onAdaptive={handleAdaptive}
+                      onSolutionMoves={handleSolutionMoves}
+                      onTimeLimit={handleTimeLimit}
                       onRange={handleRange}
                       onMotif={handleMotif}
                       onNew={handleTacticsNew}
@@ -814,7 +902,11 @@ export default function App() {
                     elapsedMs={openingRunner.elapsedMs}
                     adaptive={adaptive}
                     trainerRating={openingsTrainerRating}
+                    solutionMoves={solutionMoves}
+                    timeLimitSec={timeLimitSec}
                     onAdaptive={handleAdaptive}
+                    onSolutionMoves={handleSolutionMoves}
+                    onTimeLimit={handleTimeLimit}
                     onOpening={handleOpening}
                     onSituation={handleSituation}
                     onRange={handleOpeningRange}

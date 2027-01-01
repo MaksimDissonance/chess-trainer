@@ -7,6 +7,7 @@ import type { EngineContinuation } from '../puzzle/useEngineContinuation';
 import { EngineContinuationView } from './EngineContinuationView';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
+import { SolveOptions } from './SolveOptions';
 
 interface PuzzlePanelProps {
   meta: Meta;
@@ -20,11 +21,15 @@ interface PuzzlePanelProps {
   elapsedMs: number;
   adaptive: boolean;
   trainerRating: number | null;
+  solutionMoves: number | null;
+  timeLimitSec: number | null;
   reviewStep: number;
   viewingHistory: boolean;
   continuation: EngineContinuation;
   onStartContinuation: () => void;
   onAdaptive: (next: boolean) => void;
+  onSolutionMoves: (value: number | null) => void;
+  onTimeLimit: (value: number | null) => void;
   onRange: (range: RatingRange) => void;
   onMotif: (id: string) => void;
   onNew: () => void;
@@ -48,11 +53,15 @@ export function PuzzlePanel({
   elapsedMs,
   adaptive,
   trainerRating,
+  solutionMoves,
+  timeLimitSec,
   reviewStep,
   viewingHistory,
   continuation,
   onStartContinuation,
   onAdaptive,
+  onSolutionMoves,
+  onTimeLimit,
   onRange,
   onMotif,
   onNew,
@@ -68,29 +77,45 @@ export function PuzzlePanel({
   const motifDescription = motif === meta.anyMotif.id ? '' : (selectedMotif?.description ?? '');
 
   const phase = session?.phase;
-  const isFinished = phase === 'solved' || phase === 'revealed';
-  const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
+  const isSolvedOrRevealed = phase === 'solved' || phase === 'revealed';
+  const isFinished = isSolvedOrRevealed || phase === 'timeout';
+  const canReveal =
+    Boolean(session) &&
+    !loading &&
+    !revealing &&
+    (phase === 'player' || phase === 'wrong' || phase === 'timeout');
   const canRestart = canRestartPuzzle(session, loading, revealing);
   const reviewTotal = session ? historyLength(session) : 0;
   const reviewCurrent = Math.max(0, Math.min(reviewTotal, reviewStep));
-  const showSolution = Boolean(session) && isFinished && reviewTotal > 0;
+  const showSolution = Boolean(session) && isSolvedOrRevealed && reviewTotal > 0;
   const showReviewNav = Boolean(session) && !loading && !revealing && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
   const status =
-    viewingHistory && session && !isFinished
+    viewingHistory && session && !isSolvedOrRevealed
       ? {
           tone: 'idle' as const,
           title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
         }
-      : buildStatus(session, loading, revealing, loadError);
+      : buildStatus(session, loading, revealing, loadError, timeLimitSec);
+  const timerWarning =
+    timeLimitSec !== null &&
+    !isFinished &&
+    elapsedMs >= timeLimitSec * 1000 * 0.8;
+  const timerText = `⏱ ${formatSolveTime(elapsedMs)}${
+    timeLimitSec !== null ? ` / ${formatSolveTime(timeLimitSec * 1000)}` : ''
+  }`;
   const metaBadges = session ? (
     <>
       <span className="badge badge--accent">{session.puzzle.motifTitle}</span>
       <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
       <span className="badge">Ход {sideLabel}</span>
-      <span className="badge badge--timer" data-testid="solve-timer" title="Время решения">
-        ⏱ {formatSolveTime(elapsedMs)}
+      <span
+        className={`badge badge--timer${timerWarning ? ' badge--timer-warning' : ''}`}
+        data-testid="solve-timer"
+        title={timeLimitSec !== null ? `Время решения (лимит ${formatSolveTime(timeLimitSec * 1000)})` : 'Время решения'}
+      >
+        {timerText}
       </span>
     </>
   ) : null;
@@ -151,6 +176,13 @@ export function PuzzlePanel({
         </div>
         {motifDescription && <p className="motif-desc">{motifDescription}</p>}
       </div>
+
+      <SolveOptions
+        solutionMoves={solutionMoves}
+        timeLimitSec={timeLimitSec}
+        onSolutionMoves={onSolutionMoves}
+        onTimeLimit={onTimeLimit}
+      />
 
       {loadError && (
         <div className="error-box" role="alert">
@@ -213,7 +245,7 @@ export function PuzzlePanel({
                 {primaryLabel}
               </button>
             )}
-            {session && isFinished && (
+            {session && isSolvedOrRevealed && (
               <button type="button" className="btn btn--secondary" onClick={onStartContinuation}>
                 Продолжить вариант
               </button>

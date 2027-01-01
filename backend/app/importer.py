@@ -109,7 +109,110 @@ CREATE TABLE opening_rating_counts(
     n INTEGER NOT NULL,
     PRIMARY KEY(situation, rating)
 ) WITHOUT ROWID;
+
+-- Те же индексы с разбивкой по числу ходов игрока в решении (1..5):
+-- выборка с фильтром «ходов в решении» идёт по этим таблицам без полного сканирования.
+CREATE TABLE moves_rating_index(
+    motif TEXT NOT NULL,
+    moves INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    PRIMARY KEY(motif, moves, rating, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE moves_rating_counts(
+    motif TEXT NOT NULL,
+    moves INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY(motif, moves, rating)
+) WITHOUT ROWID;
+
+CREATE TABLE opening_moves_rating_index(
+    situation TEXT NOT NULL,
+    moves INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    PRIMARY KEY(situation, moves, rating, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE opening_moves_rating_counts(
+    situation TEXT NOT NULL,
+    moves INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY(situation, moves, rating)
+) WITHOUT ROWID;
 """
+
+
+def build_moves_indexes(con: sqlite3.Connection) -> None:
+    """Строит индексы задач по числу ходов игрока в решении (1..5).
+
+    Вызывается после импорта; для уже импортированной базы — скриптом
+    scripts/build_moves_indexes.py. Идемпотентна (таблицы пересоздаются).
+    """
+    moves_expr = "(length(p.moves) - length(replace(p.moves, ' ', '')) + 1) / 2"
+    for table in (
+        "moves_rating_index",
+        "moves_rating_counts",
+        "opening_moves_rating_index",
+        "opening_moves_rating_counts",
+    ):
+        con.execute(f"DELETE FROM {table}")
+    con.execute(
+        f"""
+        INSERT INTO moves_rating_index(motif, moves, rating, seq, puzzle_id)
+        SELECT motif, moves, rating,
+               ROW_NUMBER() OVER (
+                   PARTITION BY motif, moves, rating ORDER BY seq
+               ) - 1,
+               puzzle_id
+        FROM (
+            SELECT ri.motif AS motif, {moves_expr} AS moves,
+                   ri.rating AS rating, ri.seq AS seq, ri.puzzle_id AS puzzle_id
+            FROM rating_index ri
+            JOIN puzzles p ON p.id = ri.puzzle_id
+        )
+        WHERE moves BETWEEN 1 AND 5
+        """
+    )
+    con.execute(
+        """
+        INSERT INTO moves_rating_counts(motif, moves, rating, n)
+        SELECT motif, moves, rating, COUNT(*)
+        FROM moves_rating_index
+        GROUP BY motif, moves, rating
+        """
+    )
+    con.execute(
+        f"""
+        INSERT INTO opening_moves_rating_index(situation, moves, rating, seq, puzzle_id)
+        SELECT situation, moves, rating,
+               ROW_NUMBER() OVER (
+                   PARTITION BY situation, moves, rating ORDER BY seq
+               ) - 1,
+               puzzle_id
+        FROM (
+            SELECT ri.situation AS situation, {moves_expr} AS moves,
+                   ri.rating AS rating, ri.seq AS seq, ri.puzzle_id AS puzzle_id
+            FROM opening_rating_index ri
+            JOIN puzzles p ON p.id = ri.puzzle_id
+        )
+        WHERE moves BETWEEN 1 AND 5
+        """
+    )
+    con.execute(
+        """
+        INSERT INTO opening_moves_rating_counts(situation, moves, rating, n)
+        SELECT situation, moves, rating, COUNT(*)
+        FROM opening_moves_rating_index
+        GROUP BY situation, moves, rating
+        """
+    )
+    con.commit()
 
 
 @dataclass(frozen=True)
@@ -274,6 +377,7 @@ def import_puzzles(zst_path: Path, db_path: Path) -> ImportStats:
             [(situation, rating, n) for (situation, rating), n in opening_rating_counters.items()],
         )
         con.commit()
+        build_moves_indexes(con)
     except Exception:
         con.close()
         if tmp_path.exists():

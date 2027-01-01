@@ -1,4 +1,5 @@
 import type { SessionState } from './session';
+import { formatSolveTime } from './time';
 
 export interface Stats {
   solved: number;
@@ -6,7 +7,15 @@ export interface Stats {
   streak: number;
 }
 
-export type StatusTone = 'idle' | 'player' | 'wrong' | 'solved' | 'revealed' | 'loading' | 'error';
+export type StatusTone =
+  | 'idle'
+  | 'player'
+  | 'wrong'
+  | 'solved'
+  | 'revealed'
+  | 'timeout'
+  | 'loading'
+  | 'error';
 
 export interface StatusView {
   tone: StatusTone;
@@ -25,7 +34,13 @@ export function canRestartPuzzle(
   revealing: boolean,
 ): boolean {
   if (!session || loading || revealing) return false;
-  if (session.phase === 'solved' || session.phase === 'revealed') return false;
+  if (
+    session.phase === 'solved' ||
+    session.phase === 'revealed' ||
+    session.phase === 'timeout'
+  ) {
+    return false;
+  }
   return session.mistakes > 0;
 }
 
@@ -35,6 +50,7 @@ export function buildStatus(
   loading: boolean,
   revealing: boolean,
   loadError: string | null,
+  timeLimitSec: number | null = null,
 ): StatusView {
   if (loading) return { tone: 'loading', title: 'Загружаем задачу…' };
   if (revealing) return { tone: 'revealed', title: 'Показываю решение…' };
@@ -63,5 +79,12 @@ export function buildStatus(
       return { tone: 'solved', title: 'Решено!' };
     case 'revealed':
       return { tone: 'revealed', title: 'Решение:' };
+    case 'timeout':
+      return {
+        tone: 'timeout',
+        title: timeLimitSec
+          ? `Время вышло — лимит ${formatSolveTime(timeLimitSec * 1000)} истёк. Нажмите «Показать решение» или «Следующая задача».`
+          : 'Время вышло — лимит на задачу истёк. Нажмите «Показать решение» или «Следующая задача».',
+      };
   }
 }

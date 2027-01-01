@@ -47,6 +47,14 @@ describe('buildStatus', () => {
     expect(buildStatus(null, false, false, 'сеть').tone).toBe('error');
     expect(buildStatus(state, false, true, null).tone).toBe('revealed');
   });
+
+  it('в состоянии timeout сообщает, что время вышло, и показывает лимит', () => {
+    const timeout: SessionState = { ...startSession(comboPuzzle), phase: 'timeout' };
+    expect(buildStatus(timeout, false, false, null).tone).toBe('timeout');
+    expect(buildStatus(timeout, false, false, null, 60).title).toContain('Время вышло');
+    expect(buildStatus(timeout, false, false, null, 60).title).toContain('1:00');
+    expect(buildStatus(timeout, false, false, null).title).toContain('Время вышло');
+  });
 });
 
 describe('canRestartPuzzle', () => {
@@ -66,5 +74,6 @@ describe('canRestartPuzzle', () => {
     expect(canRestartPuzzle(withMistake, false, true)).toBe(false);
     expect(canRestartPuzzle({ ...withMistake, phase: 'solved' }, false, false)).toBe(false);
     expect(canRestartPuzzle({ ...withMistake, phase: 'revealed' }, false, false)).toBe(false);
+    expect(canRestartPuzzle({ ...withMistake, phase: 'timeout' }, false, false)).toBe(false);
   });
 });

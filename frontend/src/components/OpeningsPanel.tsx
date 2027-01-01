@@ -13,6 +13,7 @@ import type { EngineContinuation } from '../puzzle/useEngineContinuation';
 import { EngineContinuationView } from './EngineContinuationView';
 import { RatingRangePicker } from './RatingRangePicker';
 import { ReviewNav, SolutionLine } from './SolutionLine';
+import { SolveOptions } from './SolveOptions';
 
 interface OpeningsPanelProps {
   meta: OpeningsMeta;
@@ -27,12 +28,16 @@ interface OpeningsPanelProps {
   elapsedMs: number;
   adaptive: boolean;
   trainerRating: number | null;
+  solutionMoves: number | null;
+  timeLimitSec: number | null;
   reviewStep: number;
   viewingHistory: boolean;
   continuation: EngineContinuation;
   onStartContinuation: () => void;
   theoryPreview: TheoryPreview | null;
   onAdaptive: (next: boolean) => void;
+  onSolutionMoves: (value: number | null) => void;
+  onTimeLimit: (value: number | null) => void;
   onOpening: (id: string) => void;
   onSituation: (id: string) => void;
   onRange: (range: RatingRange) => void;
@@ -61,12 +66,16 @@ export function OpeningsPanel({
   elapsedMs,
   adaptive,
   trainerRating,
+  solutionMoves,
+  timeLimitSec,
   reviewStep,
   viewingHistory,
   continuation,
   onStartContinuation,
   theoryPreview,
   onAdaptive,
+  onSolutionMoves,
+  onTimeLimit,
   onOpening,
   onSituation,
   onRange,
@@ -90,12 +99,17 @@ export function OpeningsPanel({
   );
 
   const phase = session?.phase;
-  const isFinished = phase === 'solved' || phase === 'revealed';
-  const canReveal = Boolean(session) && !loading && !revealing && (phase === 'player' || phase === 'wrong');
+  const isSolvedOrRevealed = phase === 'solved' || phase === 'revealed';
+  const isFinished = isSolvedOrRevealed || phase === 'timeout';
+  const canReveal =
+    Boolean(session) &&
+    !loading &&
+    !revealing &&
+    (phase === 'player' || phase === 'wrong' || phase === 'timeout');
   const canRestart = canRestartPuzzle(session, loading, revealing);
   const reviewTotal = session ? historyLength(session) : 0;
   const reviewCurrent = Math.max(0, Math.min(reviewTotal, reviewStep));
-  const showSolution = session !== null && isFinished && reviewTotal > 0;
+  const showSolution = session !== null && isSolvedOrRevealed && reviewTotal > 0;
   const showReviewNav = Boolean(session) && !loading && !revealing && reviewTotal > 0;
   const primaryLabel = isFinished ? 'Следующая задача' : 'Новая задача';
   const sideLabel = session?.playerColor === 'black' ? 'чёрных' : 'белых';
@@ -108,12 +122,19 @@ export function OpeningsPanel({
           ? `Теория: ${theoryPreview.title} — ход ${theoryPreview.step} из ${theoryTotal} (${theoryStep.san}). Стрелки ←/→ листают ходы.`
           : `Теория: ${theoryPreview.title} — исходная позиция. Нажмите «›» или →, чтобы листать ходы.`,
       }
-    : viewingHistory && session && !isFinished
+    : viewingHistory && session && !isSolvedOrRevealed
       ? {
           tone: 'idle' as const,
           title: `Просмотр: ход ${reviewCurrent} из ${reviewTotal}. Нажмите «›», чтобы вернуться к текущей позиции.`,
         }
-      : buildStatus(session, loading, revealing, loadError);
+      : buildStatus(session, loading, revealing, loadError, timeLimitSec);
+  const timerWarning =
+    timeLimitSec !== null &&
+    !isFinished &&
+    elapsedMs >= timeLimitSec * 1000 * 0.8;
+  const timerText = `⏱ ${formatSolveTime(elapsedMs)}${
+    timeLimitSec !== null ? ` / ${formatSolveTime(timeLimitSec * 1000)}` : ''
+  }`;
 
   const metaBadges = session ? (
     <>
@@ -123,8 +144,12 @@ export function OpeningsPanel({
       <span className="badge">{session.puzzle.situationTitle ?? situation?.title ?? ''}</span>
       <span className="badge">Рейтинг задачи: {session.puzzle.rating}</span>
       <span className="badge">Ход {sideLabel}</span>
-      <span className="badge badge--timer" data-testid="solve-timer" title="Время решения">
-        ⏱ {formatSolveTime(elapsedMs)}
+      <span
+        className={`badge badge--timer${timerWarning ? ' badge--timer-warning' : ''}`}
+        data-testid="solve-timer"
+        title={timeLimitSec !== null ? `Время решения (лимит ${formatSolveTime(timeLimitSec * 1000)})` : 'Время решения'}
+      >
+        {timerText}
       </span>
     </>
   ) : null;
@@ -314,6 +339,13 @@ export function OpeningsPanel({
         <RatingRangePicker difficulties={meta.difficulties} range={range} onChange={onRange} />
       )}
 
+      <SolveOptions
+        solutionMoves={solutionMoves}
+        timeLimitSec={timeLimitSec}
+        onSolutionMoves={onSolutionMoves}
+        onTimeLimit={onTimeLimit}
+      />
+
       {loadError && (
         <div className="error-box" role="alert">
           <span>{loadError}</span>
@@ -389,7 +421,7 @@ export function OpeningsPanel({
                 {primaryLabel}
               </button>
             )}
-            {session && isFinished && !theoryPreview && (
+            {session && isSolvedOrRevealed && !theoryPreview && (
               <button type="button" className="btn btn--secondary" onClick={onStartContinuation}>
                 Продолжить вариант
               </button>

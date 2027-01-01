@@ -126,6 +126,16 @@ def _validate_difficulty(difficulty: str) -> None:
         raise HTTPException(status_code=422, detail=f"Неизвестная сложность: {difficulty}")
 
 
+def _parse_solution_moves(solution_moves: int | None) -> int | None:
+    if solution_moves is None:
+        return None
+    if not (1 <= solution_moves <= 5):
+        raise HTTPException(
+            status_code=422, detail="Число ходов в решении должно быть от 1 до 5"
+        )
+    return solution_moves
+
+
 def _parse_rating_range(min_rating: int | None, max_rating: int | None) -> tuple[int, int] | None:
     """Произвольный диапазон рейтинга: либо оба параметра, либо ни одного."""
     if min_rating is None and max_rating is None:
@@ -238,12 +248,14 @@ def create_app(
         min_rating: int | None = None,
         max_rating: int | None = None,
         adaptive: bool = False,
+        solution_moves: int | None = None,
     ) -> PuzzleOut:
         if motif != ANY_MOTIF and motif not in MOTIF_IDS:
             raise HTTPException(status_code=422, detail=f"Неизвестный приём: {motif}")
         _validate_difficulty(difficulty)
         exclude_ids = _parse_exclude(exclude)
         rating_range = _parse_rating_range(min_rating, max_rating)
+        solution_moves = _parse_solution_moves(solution_moves)
 
         if adaptive:
             con = open_db()
@@ -251,7 +263,12 @@ def create_app(
                 pcon = open_profile()
                 with closing(pcon):
                     row, chosen, target = choose_adaptive_tactics(
-                        con, pcon, motif, exclude_ids, random.Random()
+                        con,
+                        pcon,
+                        motif,
+                        exclude_ids,
+                        random.Random(),
+                        solution_moves=solution_moves,
                     )
                 if row is None:
                     raise HTTPException(
@@ -271,10 +288,14 @@ def create_app(
         with closing(con):
             if rating_range is not None:
                 lo, hi = rating_range
-                row = pick_puzzle_by_rating(con, motif, lo, hi, exclude_ids)
+                row = pick_puzzle_by_rating(
+                    con, motif, lo, hi, exclude_ids, solution_moves=solution_moves
+                )
                 difficulty_out = difficulty_for_range(lo, hi)
             else:
-                row = pick_puzzle(con, motif, difficulty, exclude_ids)
+                row = pick_puzzle(
+                    con, motif, difficulty, exclude_ids, solution_moves=solution_moves
+                )
                 difficulty_out = difficulty
             if row is None:
                 raise HTTPException(status_code=404, detail="Нет задач для выбранных параметров")
@@ -397,6 +418,7 @@ def create_app(
         min_rating: int | None = None,
         max_rating: int | None = None,
         adaptive: bool = False,
+        solution_moves: int | None = None,
     ) -> OpeningPuzzleOut:
         if opening not in OPENING_BY_ID:
             raise HTTPException(status_code=422, detail=f"Неизвестный дебют: {opening}")
@@ -407,6 +429,7 @@ def create_app(
         _validate_difficulty(difficulty)
         exclude_ids = _parse_exclude(exclude)
         rating_range = _parse_rating_range(min_rating, max_rating)
+        solution_moves = _parse_solution_moves(solution_moves)
 
         if adaptive:
             con = open_db()
@@ -414,7 +437,13 @@ def create_app(
                 pcon = open_profile()
                 with closing(pcon):
                     row, target = choose_adaptive_opening(
-                        con, pcon, opening, situation, exclude_ids, random.Random()
+                        con,
+                        pcon,
+                        opening,
+                        situation,
+                        exclude_ids,
+                        random.Random(),
+                        solution_moves=solution_moves,
                     )
                 if row is None:
                     raise HTTPException(
@@ -434,11 +463,24 @@ def create_app(
             if rating_range is not None:
                 lo, hi = rating_range
                 row = pick_opening_puzzle_by_rating(
-                    con, opening, situation, lo, hi, exclude_ids
+                    con,
+                    opening,
+                    situation,
+                    lo,
+                    hi,
+                    exclude_ids,
+                    solution_moves=solution_moves,
                 )
                 difficulty_out = difficulty_for_range(lo, hi)
             else:
-                row = pick_opening_puzzle(con, opening, situation, difficulty, exclude_ids)
+                row = pick_opening_puzzle(
+                    con,
+                    opening,
+                    situation,
+                    difficulty,
+                    exclude_ids,
+                    solution_moves=solution_moves,
+                )
                 difficulty_out = difficulty
             if row is None:
                 raise HTTPException(status_code=404, detail="Нет задач для выбранных параметров")

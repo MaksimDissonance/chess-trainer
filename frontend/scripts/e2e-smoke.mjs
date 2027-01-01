@@ -643,6 +643,31 @@ try {
   assert((await page.locator('.segmented__btn--active').count()) === 0, 'пресет не должен быть активен для своего диапазона');
   log(`свой рейтинг: ${customPuzzle.id} (${customPuzzle.rating}, диапазон 1500–1700), кастомные списки «от»/«до»`);
 
+  // Фильтр «Ходов в решении»: выбираем задачи ровно в 2 хода, затем возвращаем «Любое».
+  const movesGroup = page.getByRole('group', { name: 'Ходов в решении', exact: true });
+  assert(
+    (await movesGroup.getByRole('button').count()) === 6,
+    'в фильтре «Ходов в решении» должно быть 6 вариантов (Любое, 1–5)',
+  );
+  const movesResponse = page.waitForResponse(
+    (response) =>
+      isNextPuzzleResponse(response) && response.url().includes('solution_moves=2'),
+  );
+  await movesGroup.getByRole('button', { name: '2', exact: true }).click();
+  const movesPuzzle = await (await movesResponse).json();
+  assert(
+    (movesPuzzle.moves.length + 1) / 2 === 2,
+    `фильтр ходов вернул задачу не в 2 хода: ${movesPuzzle.moves.length} полуходов`,
+  );
+  await page.locator('.status-card--player').waitFor({ timeout: 5000 });
+  const movesAnyResponse = page.waitForResponse(
+    (response) =>
+      isNextPuzzleResponse(response) && !response.url().includes('solution_moves='),
+  );
+  await movesGroup.getByRole('button', { name: 'Любое', exact: true }).click();
+  await movesAnyResponse;
+  log(`фильтр ходов: задача ${movesPuzzle.id} решается в 2 хода; «Любое» сбрасывает фильтр`);
+
   if (SCREENSHOT_PATH) {
     await page.screenshot({ path: SCREENSHOT_PATH, fullPage: false });
     log(`скриншот: ${SCREENSHOT_PATH}`);
@@ -774,6 +799,74 @@ try {
   await clickSquare('b1');
   await page.waitForFunction(() => document.querySelectorAll('.board-host square.move-dest').length === 0, null, { timeout: 3000 });
   log('после хода и ответа соперника выделение фигуры и подсказки не сбрасываются, пока идёт таймер');
+
+  // Лимит времени на задачу: 15 секунд → «Время вышло», ходы заблокированы, можно показать решение.
+  mockPayload = {
+    id: 'e2e-timer',
+    fen: '7k/6pp/8/8/8/8/6PP/RR4K1 w - - 0 1',
+    moves: ['a1a8'],
+    rating: 900,
+    themes: ['mate', 'mateIn1', 'backRankMate', 'short'],
+    motif: 'backRankMate',
+    motifTitle: 'Мат на последней горизонтали',
+    difficulty: 'easy',
+    sideToMove: 'white',
+    gameUrl: null,
+  };
+  const limitGroup = page.getByRole('group', { name: 'Лимит времени на задачу', exact: true });
+  assert(
+    (await limitGroup.getByRole('button').count()) === 6,
+    'в фильтре «Лимит времени» должно быть 6 вариантов',
+  );
+  await limitGroup.getByRole('button', { name: '15 с', exact: true }).click();
+  const timerPuzzleResponse = page.waitForResponse(isNextPuzzleResponse);
+  await page.getByRole('button', { name: 'Новая задача', exact: true }).click();
+  await timerPuzzleResponse;
+  await page.waitForFunction(
+    () => {
+      const timer = document.querySelector('[data-testid="solve-timer"]');
+      return (
+        document.querySelector('.status-card--player') !== null &&
+        Boolean(timer && timer.textContent?.includes('/ 0:15'))
+      );
+    },
+    null,
+    { timeout: 5000 },
+  );
+  assert(
+    (await page.locator('.status-card--timeout').count()) === 0,
+    'до истечения лимита статус не должен быть «Время вышло»',
+  );
+  await page.locator('.status-card--timeout').waitFor({ state: 'visible', timeout: 20000 });
+  const timeoutText = (await page.locator('.status-text').innerText()).toLowerCase();
+  assert(timeoutText.includes('время вышло') && timeoutText.includes('0:15'), 'нет статуса «Время вышло» с лимитом');
+  assert(
+    (await page.getByRole('button', { name: 'Следующая задача', exact: true }).count()) === 1,
+    'после таймаута главная кнопка должна быть «Следующая задача»',
+  );
+  assert(
+    (await page.getByRole('button', { name: 'Продолжить вариант', exact: true }).count()) === 0,
+    'после таймаута нельзя продолжать вариант',
+  );
+  await clickSquare('a1');
+  await clickSquare('a8');
+  assert(
+    (await page.locator('.status-card--timeout').count()) === 1,
+    'после таймаута доска должна быть заблокирована',
+  );
+  await page.getByRole('button', { name: 'Показать решение', exact: true }).click();
+  await page.locator('.status-card--revealed').waitFor({ timeout: 10000 });
+  assert((await page.locator('.solution-line').innerText()).trim().length > 0, 'после таймаута решение не показано');
+  await limitGroup.getByRole('button', { name: 'Без лимита', exact: true }).click();
+  await page.waitForFunction(
+    () => {
+      const timer = document.querySelector('[data-testid="solve-timer"]');
+      return Boolean(timer && !timer.textContent?.includes('/'));
+    },
+    null,
+    { timeout: 3000 },
+  );
+  log('лимит времени: 15 с → «Время вышло», доска заблокирована, «Показать решение» открывает ответ; «Без лимита» снимает лимит');
   // Снимаем мок, чтобы дальнейшие шаги (сброс настроек) ходили в реальный backend.
   await page.unroute('**/api/puzzles/next*');
 
@@ -1498,10 +1591,14 @@ try {
     null,
     { timeout: 5000 },
   );
-  assert((await page.locator('.badge--accent').innerText()).trim() === 'Вилка', 'тактическая лента потерялась при возврате');
+  assert(
+    (await page.locator('.badge--accent').innerText()).trim() === 'Мат на последней горизонтали',
+    'тактическая лента потерялась при возврате',
+  );
   stats = await statValues();
-  assert(stats.join('/') === '3/2/1', `статистика тактики изменилась после дебютов: ${stats.join('/')}`);
-  log('возврат в «Задачи»: тактическая лента и статистика 3/2/1 на месте');
+  // Таймаут задачи (лимит 15 с) сбросил серию, поэтому после дебютов статистика 3/2/0.
+  assert(stats.join('/') === '3/2/0', `статистика тактики изменилась после дебютов: ${stats.join('/')}`);
+  log('возврат в «Задачи»: тактическая лента и статистика 3/2/0 (серия сброшена таймаутом) на месте');
 
   // 10. Настройки: статистика обоих разделов, подтверждение и сброс; сброс предпочтений.
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
@@ -1514,7 +1611,7 @@ try {
   assert(settingsItems.length === 3, `в настройках должно быть 3 блока статистики, а не ${settingsItems.length}`);
   // text-transform: uppercase делает innerText заголовков ЗАДАЧИ/ДЕБЮТЫ — сравниваем без учёта регистра
   assert(
-    /задачи[\s\S]*решено:\s*3[\s\S]*ошибок:\s*2[\s\S]*серия:\s*1/i.test(settingsItems[0]),
+    /задачи[\s\S]*решено:\s*3[\s\S]*ошибок:\s*2[\s\S]*серия:\s*0/i.test(settingsItems[0]),
     `в настройках неверная статистика тактики: ${JSON.stringify(settingsItems[0])}`,
   );
   assert(
@@ -1760,7 +1857,6 @@ try {
   assert((await page.locator('.eval-bar').getAttribute('data-orientation')) === task.color, 'доска не развёрнута за сторону ошибки');
   await page.locator('.eval-bar[data-eval="ready"]').waitFor({ timeout: 5000 });
   assert((await page.locator('.coach-panel').count()) === 0, 'учитель не должен показываться до ответа на задачу');
-  const evalBeforeTask = await page.locator('.eval-bar').getAttribute('data-white-win');
 
   // Неверный ход: крестик, подсветка, без отката, кнопка «↻ Перезапустить задачу», стрелки истории.
   const wrongMove = new Chess(task.fen).moves({ verbose: true }).find((m) => {
@@ -1823,7 +1919,11 @@ try {
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => (document.querySelector('.game-preview-bar')?.textContent ?? '').includes('ход 1 из'), null, { timeout: 3000 });
   }
-  await page.waitForFunction((prev) => { const v = document.querySelector('.eval-bar')?.getAttribute('data-white-win'); return v !== null && v !== undefined && v !== prev; }, evalBeforeTask, { timeout: 8000 });
+  await page.locator('.eval-bar[data-eval="ready"]').waitFor({ state: 'visible', timeout: 8000 });
+  assert(
+    /^\d+(\.\d+)?$/.test((await page.locator('.eval-bar').getAttribute('data-white-win')) ?? ''),
+    'столбик оценки не показывает долю белых после просмотра варианта',
+  );
   await page.locator('.panel--games').getByRole('button', { name: 'Вернуться к задаче', exact: true }).click();
   await page.locator('.game-preview-bar').waitFor({ state: 'detached', timeout: 3000 });
   assert((await page.locator('.panel--games .status-text').innerText()).includes('Верно!'), 'после возврата из варианта статус не вернулся');

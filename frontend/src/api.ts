@@ -164,12 +164,14 @@ export async function fetchNextPuzzle(params: {
   maxRating?: number;
   exclude: string[];
   adaptive?: boolean;
+  solutionMoves?: number | null;
 }): Promise<Puzzle> {
   const query = new URLSearchParams({ motif: params.motif });
   if (params.difficulty) query.set('difficulty', params.difficulty);
   if (params.minRating !== undefined) query.set('min_rating', String(params.minRating));
   if (params.maxRating !== undefined) query.set('max_rating', String(params.maxRating));
   if (params.adaptive) query.set('adaptive', 'true');
+  if (params.solutionMoves != null) query.set('solution_moves', String(params.solutionMoves));
   query.set('exclude', params.exclude.join(','));
   const response = await fetch(`/api/puzzles/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
@@ -195,6 +197,7 @@ export async function fetchNextOpeningPuzzle(params: {
   maxRating?: number;
   exclude: string[];
   adaptive?: boolean;
+  solutionMoves?: number | null;
 }): Promise<Puzzle> {
   const query = new URLSearchParams({
     opening: params.opening,
@@ -204,6 +207,7 @@ export async function fetchNextOpeningPuzzle(params: {
   if (params.minRating !== undefined) query.set('min_rating', String(params.minRating));
   if (params.maxRating !== undefined) query.set('max_rating', String(params.maxRating));
   if (params.adaptive) query.set('adaptive', 'true');
+  if (params.solutionMoves != null) query.set('solution_moves', String(params.solutionMoves));
   const response = await fetch(`/api/openings/next?${query.toString()}`);
   if (!response.ok) throw await errorFrom(response);
   return (await response.json()) as Puzzle;
