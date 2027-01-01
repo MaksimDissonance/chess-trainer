@@ -393,6 +393,8 @@ class TrainingStatsOut(ApiModel):
 class ProfileOut(ApiModel):
     chess_com_rating: int
     total_attempts: int
+    # Решено задач за всё время: тактика, дебютные задачи и тренировка ошибок (без открытых ответов и теории).
+    total_solved: int = 0
     categories: list[ProfileCategoryOut]
     training_stats: TrainingStatsOut
 

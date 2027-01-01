@@ -825,7 +825,11 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar mode={mode} onSelectMode={handleSelectMode} />
+      <Sidebar
+        mode={mode}
+        onSelectMode={handleSelectMode}
+        solvedTotal={profile.profile?.totalSolved ?? 0}
+      />
       <main className="main">
         <header className="topbar">
           <h1 className="topbar__title">{title}</h1>

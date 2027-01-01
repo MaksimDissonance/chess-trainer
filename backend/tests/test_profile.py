@@ -288,6 +288,23 @@ def test_training_stats_splits_fresh_and_repeat_and_median_by_depth(tmp_path, sa
     ]
 
 
+def test_total_solved_counts_tasks_without_revealed_and_theory(tmp_path, sample_db):
+    client = _client(tmp_path, sample_db)
+    assert client.get("/api/profile").json()["totalSolved"] == 0
+    assert _attempt(client, puzzleId="p1", result="clean").status_code == 200
+    assert _attempt(client, puzzleId="p2", result="mistakes").status_code == 200
+    assert _attempt(client, puzzleId="p3", result="revealed").status_code == 200
+    assert _attempt(client, kind="theory", motif=None, puzzleRating=None, result="clean").status_code == 200
+    assert _attempt(
+        client, kind="opening", openingId="french", puzzleId="o1", motif=None, result="clean"
+    ).status_code == 200
+    assert _attempt(client, kind="game_mistakes", motif=None, puzzleRating=None, result="mistakes").status_code == 200
+    profile = client.get("/api/profile").json()
+    assert profile["totalAttempts"] == 6
+    assert profile["totalSolved"] == 4
+    assert client.post("/api/profile/reset").json()["totalSolved"] == 0
+
+
 def test_training_stats_empty_and_reset(tmp_path, sample_db):
     client = _client(tmp_path, sample_db)
     stats = client.get("/api/profile").json()["trainingStats"]

@@ -3,9 +3,11 @@ export type AppMode = 'tactics' | 'openings' | 'games' | 'settings';
 interface SidebarProps {
   mode: AppMode;
   onSelectMode: (mode: AppMode) => void;
+  /** Решено задач за всё время (тактика, дебютные задачи, тренировка ошибок). */
+  solvedTotal: number;
 }
 
-export function Sidebar({ mode, onSelectMode }: SidebarProps) {
+export function Sidebar({ mode, onSelectMode, solvedTotal }: SidebarProps) {
   return (
     <aside className="sidebar">
       <div className="sidebar__logo">
@@ -61,6 +63,15 @@ export function Sidebar({ mode, onSelectMode }: SidebarProps) {
           Настройки
         </button>
       </nav>
+
+      <div
+        className="sidebar__counter"
+        data-testid="solved-total"
+        title="Решено задач за всё время: тактика, дебютные задачи и тренировка ошибок"
+      >
+        <span className="sidebar__counter-value">{solvedTotal}</span>
+        <span className="sidebar__counter-label">решено задач</span>
+      </div>
 
       <div className="sidebar__footer">
         Тактика на задачах Lichess.

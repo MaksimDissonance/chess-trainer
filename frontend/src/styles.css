@@ -97,6 +97,31 @@ button {
   gap: 4px;
 }
 
+.sidebar__counter {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid rgba(129, 182, 76, 0.22);
+  border-radius: 9px;
+  background: rgba(129, 182, 76, 0.1);
+}
+
+.sidebar__counter-value {
+  color: var(--accent-text);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar__counter-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .sidebar__item {
   display: flex;
   align-items: center;
@@ -2312,6 +2337,19 @@ button {
 
   .sidebar__nav {
     flex-direction: row;
+  }
+
+  .sidebar__counter {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 0;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+
+  .sidebar__counter-value {
+    font-size: 17px;
   }
 
   .sidebar__item {

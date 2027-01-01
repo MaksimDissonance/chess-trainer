@@ -567,6 +567,7 @@ export interface TrainingStats {
 export interface Profile {
   chessComRating: number;
   totalAttempts: number;
+  totalSolved: number;
   categories: ProfileCategory[];
   trainingStats?: TrainingStats;
 }

@@ -449,6 +449,10 @@ npm run dev
   отдельно от повторных («решено» = не открывал решение), медиана времени по глубине решения
   (`solutionMoves`) и подсказка калибровки по цели 75–85% успешных свежих задач. Показываются
   в блоке «Прогресс» панели «Задачи».
+- **Счётчик решённых задач** — в боковой панели слева (виден во всех разделах) показывается
+  общее число решённых задач за всё время (`totalSolved` профиля): попытки тактики, дебютных
+  задач и тренировки ошибок с результатом `clean`/`mistakes` (без открытых ответов и теории).
+  Растёт после каждого решения и обнуляется при сбросе статистики.
 
 ## API
 
@@ -473,10 +477,11 @@ npm run dev
   числу ходов решения (1…5, иначе 422).
 - `GET /api/puzzles/{id}` → задача по id в том же формате, что `/api/puzzles/next` (для
   очереди повторения); неизвестный id — 404.
-- `GET /api/profile` → `{chessComRating, totalAttempts, categories: [{key, title, rated,
-  rating, rd, attempts, solved, avgTimeMs, lastDurationMs}], trainingStats: {freshAttempts,
-  freshSolved, repeatAttempts, repeatSolved, depthMedians: [{moves, attempts, medianMs}]}}` —
-  категории `tactics`, `openings`, 10 приёмов `tactics:<id>`, `theory`, `game_mistakes`;
+- `GET /api/profile` → `{chessComRating, totalAttempts, totalSolved, categories: [{key, title,
+  rated, rating, rd, attempts, solved, avgTimeMs, lastDurationMs}], trainingStats:
+  {freshAttempts, freshSolved, repeatAttempts, repeatSolved, depthMedians: [{moves, attempts,
+  medianMs}]}}` — `totalSolved` — решённые задачи (`tactics`/`opening`/`game_mistakes` с
+  результатом `clean`/`mistakes`); категории `tactics`, `openings`, 10 приёмов `tactics:<id>`, `theory`, `game_mistakes`;
   `avgTimeMs` считается по решённым попыткам (без открытых ответов); `trainingStats` — только
   тактика: свежие попытки отдельно от повторных (по `puzzleId`) и медиана времени по глубине
   среди отвеченных попыток с известным `solutionMoves`.

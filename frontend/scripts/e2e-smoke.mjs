@@ -469,6 +469,16 @@ try {
   );
   log(`прогресс: ${freshAccuracy} | ${depthMedians} | ${calibrationHint}`);
 
+  // Счётчик решённых задач в боковой панели: растёт после решения задачи.
+  await page.waitForFunction(
+    () => Number(document.querySelector('[data-testid="solved-total"] .sidebar__counter-value')?.textContent ?? '0') >= 1,
+    null,
+    { timeout: 5000 },
+  );
+  const solvedCounter = await page.locator('[data-testid="solved-total"]').innerText();
+  assert(/решено задач/i.test(solvedCounter), `нет подписи счётчика решённых задач: «${solvedCounter}»`);
+  log(`счётчик решённых задач: «${solvedCounter.replace(/\s+/g, ' ')}»`);
+
   // Продолжение варианта в задачах: кнопка после решения, лучший ход/итог и возврат к решению.
   await checkContinuation('.panel', 'Вернуться к задаче');
   assert((await statusText()).includes('Решено'), 'после продолжения варианта в задаче не вернулся статус «Решено!»');
@@ -1722,7 +1732,12 @@ try {
     null,
     { timeout: 3000 },
   );
-  log('настройки: статистика сброшена во всех трёх разделах (0/0)');
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="solved-total"] .sidebar__counter-value')?.textContent?.trim() === '0',
+    null,
+    { timeout: 5000 },
+  );
+  log('настройки: статистика сброшена во всех трёх разделах (0/0), счётчик решённых задач обнулён');
 
   await page.getByRole('button', { name: 'Задачи', exact: true }).click();
   await page.waitForFunction(

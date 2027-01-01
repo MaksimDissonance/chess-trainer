@@ -262,9 +262,16 @@ def get_profile(con: sqlite3.Connection) -> ProfileOut:
         make("game_mistakes", False),
     ]
     total_row = con.execute("SELECT COUNT(*) AS n FROM attempts").fetchone()
+    solved_row = con.execute(
+        """
+        SELECT COUNT(*) AS n FROM attempts
+        WHERE kind IN ('tactics', 'opening', 'game_mistakes') AND result != 'revealed'
+        """
+    ).fetchone()
     return ProfileOut(
         chess_com_rating=chess_rating,
         total_attempts=int(total_row["n"]) if total_row is not None else 0,
+        total_solved=int(solved_row["n"]) if solved_row is not None else 0,
         categories=categories,
         training_stats=training_stats(con),
     )
